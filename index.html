@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '15';
+const APP_VERSION = '16';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -627,14 +627,19 @@ function resumen(aid, modId, prueba) {
   for (const m of h) if (mejor(M.tipo, m.valor, best.valor)) best = m;
   return { h, primera: h[0], ultima: h[h.length - 1], anterior: h.length > 1 ? h[h.length - 2] : null, best };
 }
-// Marcas que fueron mejor marca personal al hacerlas (sin contar la primera)
+// La mejor marca de cada día: varias series el mismo día cuentan como un solo resultado
+function mejorPorDia(ms, tipo) {
+  const d = {};
+  for (const m of ms) if (!d[m.fecha] || mejor(tipo, m.valor, d[m.fecha].valor)) d[m.fecha] = m;
+  return Object.values(d).sort((a, b) => a.fecha.localeCompare(b.fecha));
+}
+// Marcas que fueron mejor marca personal al hacerlas (sin contar el primer día)
 function mejoresMarcasRecientes() {
   const out = [];
   const grupos = {};
   for (const m of DB.marcas) { if (!m.alumno) continue; (grupos[m.alumno + '|' + m.mod + '|' + m.prueba] ||= []).push(m); }
   for (const k in grupos) {
-    const g = grupos[k].sort((a, b) => a.fecha.localeCompare(b.fecha) || a.t - b.t);
-    const tipo = mod(g[0].mod).tipo;
+    const tipo = mod(grupos[k][0].mod).tipo, g = mejorPorDia(grupos[k], tipo);
     let best = g[0].valor;
     for (let i = 1; i < g.length; i++) {
       if (mejor(tipo, g[i].valor, best)) { out.push({ m: g[i], antes: best }); best = g[i].valor; }
@@ -647,8 +652,11 @@ function progresos(modFiltro) {
   for (const a of DB.alumnos) for (const M of MODALIDADES) {
     if (M.equipo || (modFiltro && modFiltro !== M.id)) continue;
     for (const p of pruebasDe(M)) {
-      const r = resumen(a.id, M.id, p);
-      if (!r || r.h.length < 2) continue;
+      const r0 = resumen(a.id, M.id, p);
+      if (!r0) continue;
+      const dias = mejorPorDia(r0.h, M.tipo);
+      if (dias.length < 2) continue;
+      const r = { h: dias, primera: dias[0], ultima: dias[dias.length - 1], best: r0.best };
       const ganancia = M.tipo === 't' ? (r.primera.valor - r.ultima.valor) / r.primera.valor : (r.ultima.valor - r.primera.valor) / r.primera.valor;
       out.push({ a, M, p, r, ganancia });
     }
@@ -771,7 +779,7 @@ function vInicio() {
       <div class="main"><b>${esc(nombreA(m.alumno))}</b><span>${esc(m.prueba)} · ${fCorta(m.fecha)} · antes ${fmt(antes, M.tipo)}</span></div>
       <div class="mkcol"><div class="mk">${fmt(m.valor, M.tipo)}</div><div class="delta ${dl.cls}">${dl.txt}</div></div></button>`; }).join('')}</div>`
     : `<div class="card empty">Cuando un alumno mejore su marca, saldrá aquí.</div>`;
-  html += `<div class="foot">Los datos se guardan en este móvil. Haz copia de seguridad en Ajustes (⚙︎).</div>`;
+  html += `<div class="foot">${NUBE.user ? 'Todo se guarda en la nube.' : 'Los datos se guardan en este móvil. Conecta la nube en Ajustes (⚙︎).'}</div>`;
   return html;
 }
 function compLi(c) {
@@ -844,12 +852,31 @@ function vProgresos() {
     const dl = delta(x.M.tipo, x.r.primera.valor, x.r.ultima.valor);
     return `<button class="card" style="display:block;width:100%;text-align:left" data-a="historial" data-id="${x.a.id}" data-mod="${x.M.id}" data-p="${esc(x.p)}">
       <div class="row"><div class="av" ${i < 3 ? 'style="background:var(--tartan);color:#fff"' : ''}>${i + 1}</div>
-      <div class="main sp" style="min-width:0"><b style="display:block;font-weight:700">${esc(x.a.nombre)}</b><span class="mut small">${esc(x.M.nombre)} · ${esc(x.p)} · ${x.r.h.length} marcas</span></div>
+      <div class="main sp" style="min-width:0"><b style="display:block;font-weight:700">${esc(x.a.nombre)}</b><span class="mut small">${esc(x.M.nombre)} · ${esc(x.p)} · ${x.r.h.length} días</span></div>
       ${spark(x.r.h.map(m => m.valor), x.M.tipo)}</div>
       <div class="prog"><span class="mut">Antes</span><b>${fmt(x.r.primera.valor, x.M.tipo)}</b><span class="ar">→</span><span class="mut">Ahora</span><b>${fmt(x.r.ultima.valor, x.M.tipo)}</b><span class="sp"></span><span class="delta up">${dl.txt} · ${Math.round(x.ganancia * 100)}%</span></div>
       <div class="mut small" style="margin-top:4px">Mejor marca ${fmt(x.r.best.valor, x.M.tipo)}</div>
     </button>`;
-  }).join('') : `<div class="card empty">Aquí saldrán las mejoras de cada alumno cuando tengan al menos dos marcas en la misma prueba (en Entrenamiento → Modalidad).</div>`;
+  }).join('') : `<div class="card empty">Aquí saldrán las mejoras de cada alumno cuando tengan marcas de al menos dos días distintos en la misma prueba.</div>`;
+  // Todos los alumnos: su última marca en cada prueba y cómo va respecto al día anterior
+  const fichas = alumnosOrd().map(a => {
+    const lineas = [];
+    for (const M of MODALIDADES) {
+      if (M.equipo || (UI.progMod && UI.progMod !== M.id)) continue;
+      for (const p of pruebasDe(M)) {
+        const r0 = resumen(a.id, M.id, p); if (!r0) continue;
+        const dias = mejorPorDia(r0.h, M.tipo), u = dias[dias.length - 1], ant = dias.length > 1 ? dias[dias.length - 2] : null;
+        lineas.push({ M, p, u, ant, best: r0.best });
+      }
+    }
+    return { a, lineas };
+  });
+  html += `<h2>Todos los alumnos</h2>`;
+  html += fichas.map(({ a, lineas }) => `<div class="card"><button class="row" data-a="ficha" data-id="${a.id}" style="width:100%;text-align:left"><div class="av">${esc(iniciales(a.nombre))}</div><b class="sp">${esc(a.nombre)}</b>${IC.chev}</button>
+    ${lineas.length ? lineas.map(l => { const dl = l.ant ? delta(l.M.tipo, l.ant.valor, l.u.valor) : null; return `<button class="row" data-a="historial" data-id="${a.id}" data-mod="${l.M.id}" data-p="${esc(l.p)}" style="width:100%;text-align:left;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)">
+      <span class="sp"><b>${esc(l.p)}</b> <span class="mut small">${esc(l.M.nombre)}</span><br><span class="mut small">${l.ant ? `Antes ${fmt(l.ant.valor, l.M.tipo)} (${fCorta(l.ant.fecha)})` : 'Primera marca'} · ${fCorta(l.u.fecha)}</span></span>
+      <div class="mkcol"><div class="mk">${fmt(l.u.valor, l.M.tipo)}</div>${dl ? `<div class="delta ${dl.cls}">${dl.txt}</div>` : ''}</div></button>`; }).join('')
+      : `<div class="mut small" style="margin-top:8px">Sin marcas${UI.progMod ? ' en ' + esc(mod(UI.progMod).nombre.toLowerCase()) : ''} todavía.</div>`}</div>`).join('');
   // Mejores marcas del grupo
   const tops = [];
   for (const M of MODALIDADES) {
@@ -960,7 +987,20 @@ function hojaDia(f) {
         <button class="li" data-a="pasarLista" data-f="${f}"><div class="main"><b>Asistencia</b><span>${x.listaPasada ? `${vinieron} de ${Object.keys(as).length} han venido` : 'Sin pasar lista'}</span></div>${IC.chev}</button>
         <button class="li" data-a="apuntarMarcas" data-f="${f}"><div class="main"><b>Marcas de este día</b><span>${x.marcas.length ? x.marcas.length + ' apuntada' + (x.marcas.length === 1 ? '' : 's') : 'Ninguna todavía'}</span></div>${IC.chev}</button>
       </div>`;
-    if (x.marcas.length) b += `<div class="list">${x.marcas.map(m => { const M = mod(m.mod); return `<div class="li"><div class="main"><b>${m.equipo ? esc(m.equipo.map(nombreCorto).join(', ')) : esc(nombreA(m.alumno))}</b><span>${esc(M.nombre)} · ${esc(m.prueba)}</span></div><span class="mk">${fmt(m.valor, M.tipo)}</span></div>`; }).join('')}</div>`;
+    if (x.marcas.length) {
+      const grupos = {};
+      for (const m of x.marcas) (grupos[m.mod + '|' + m.prueba] ||= []).push(m);
+      const orden = Object.keys(grupos).sort((a, c) => { const [ma, pa] = a.split('|'), [mc, pc] = c.split('|'); return MODALIDADES.findIndex(M => M.id === ma) - MODALIDADES.findIndex(M => M.id === mc) || (metros(pa) - metros(pc)) || 0; });
+      b += orden.map(k => {
+        const ms = grupos[k], M = mod(ms[0].mod), por = {};
+        for (const m of ms) (por[m.equipo ? m.equipo.join(',') : m.alumno] ||= []).push(m);
+        const filas = Object.values(por).map(g => ({ g, best: g.reduce((a, c) => mejor(M.tipo, c.valor, a.valor) ? c : a) }))
+          .sort((a, c) => M.tipo === 't' ? a.best.valor - c.best.valor : c.best.valor - a.best.valor);
+        return `<div class="card" style="padding:12px 14px"><div class="row"><b class="ttl" style="font-size:18px">${esc(ms[0].prueba)}</b><span class="pill t">${esc(M.nombre)}</span><span class="sp"></span><span class="mut small">${filas.length} ${filas.length === 1 ? 'chico' : 'chicos'}</span></div>
+          ${filas.map((r, i) => `<div class="row" style="margin-top:9px"><span class="pill ${i === 0 ? 'y' : ''}" style="width:26px;justify-content:center">${i + 1}</span><span class="sp">${r.best.equipo ? esc(r.best.equipo.map(nombreCorto).join(', ')) : esc(nombreA(r.best.alumno))}</span>
+            ${r.g.length > 1 ? `<span class="mut small">${r.g.filter(m => m !== r.best).map(m => fmt(m.valor, M.tipo)).join(' · ')}</span>` : ''}<span class="mk">${fmt(r.best.valor, M.tipo)}</span></div>`).join('')}</div>`;
+      }).join('');
+    }
     b += x.examen ? `<button class="btn full" style="margin-bottom:10px" data-a="quitarExamen" data-f="${f}">Quitar día de examen</button>`
       : `<button class="btn gold full" style="margin-bottom:10px" data-a="marcarExamen" data-f="${f}">Marcar como día de examen</button>`;
     b += x.habitual ? `<button class="btn danger full" data-a="cancelarDia" data-f="${f}">Cancelar este entreno</button>`
