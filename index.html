@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '14';
+const APP_VERSION = '15';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -323,7 +323,142 @@ function cargar() {
   for (const c of COMPETICIONES) if (!d.comps.some(x => x.id === c.id) && !d.borrados.includes(c.id)) d.comps.push({ ...c });
   return d;
 }
-function guardar() { localStorage.setItem(KEY, JSON.stringify(DB)); }
+function guardar() {
+  localStorage.setItem(KEY, JSON.stringify(DB));
+  if (syncMeta().uid) { setSyncMeta({ pend: true }); clearTimeout(NUBE.timer); NUBE.timer = setTimeout(subir, 1200); }
+}
+
+/* =====================================================================
+   NUBE (Firebase): copia en internet y la misma información en todos tus dispositivos.
+   Esta configuración no es secreta; quién puede leer y escribir lo deciden las reglas de Firestore.
+   ===================================================================== */
+const FIREBASE = {
+  apiKey: 'AIzaSyBvQGY4VpCBJXbOS1GCdZBbErVoDx1CC30',
+  authDomain: 'atletismo-tajamar.firebaseapp.com',
+  projectId: 'atletismo-tajamar',
+  storageBucket: 'atletismo-tajamar.firebasestorage.app',
+  messagingSenderId: '94143299308',
+  appId: '1:94143299308:web:89d602351481885c336fc9',
+};
+const FB_URL = 'https://www.gstatic.com/firebasejs/13.5.0/';
+const NUBE = { fb: null, user: null, estado: 'off', unsub: null, timer: null, err: '' };
+const SKEY = 'atletismo-nube';   // {uid, t: hora de la última versión sincronizada, pend: hay cambios sin subir}
+function syncMeta() { try { return JSON.parse(localStorage.getItem(SKEY)) || {}; } catch (e) { return {}; } }
+function setSyncMeta(o) { localStorage.setItem(SKEY, JSON.stringify({ ...syncMeta(), ...o })); }
+async function fbCargar() {
+  if (NUBE.fb) return NUBE.fb;
+  const [app, auth, fs] = await Promise.all(['app', 'auth', 'firestore'].map(n => import(FB_URL + 'firebase-' + n + '.js')));
+  const a = app.initializeApp(FIREBASE);
+  NUBE.fb = { auth, fs, A: auth.getAuth(a), D: fs.getFirestore(a) };
+  auth.onAuthStateChanged(NUBE.fb.A, u => {
+    NUBE.user = u || null;
+    if (u) nubeConectar(u);
+    else { if (NUBE.unsub) NUBE.unsub(); NUBE.unsub = null; nubeEstado('off'); }
+  });
+  return NUBE.fb;
+}
+const nubeDoc = () => NUBE.fb.fs.doc(NUBE.fb.D, 'entrenadores', NUBE.user.uid, 'datos', 'principal');
+const cuenta = d => `${d.alumnos.length} alumnos y ${d.marcas.length} marcas`;
+function nubeError(e) {
+  const c = (e && e.code) || '';
+  NUBE.err = c.includes('permission-denied') ? 'Firebase no deja guardar: revisa las reglas de Firestore.'
+    : c.includes('not-found') ? 'Falta crear la base de datos (Firestore) en Firebase.'
+    : c.includes('unauthorized-domain') ? 'Falta añadir alexcentlopez2006-coder.github.io en Authentication → Dominios autorizados.'
+    : c.includes('operation-not-allowed') ? 'Ese método de acceso no está activado en Firebase (Authentication → Método de acceso).'
+    : c.includes('invalid-credential') || c.includes('wrong-password') || c.includes('user-not-found') ? 'Correo o contraseña incorrectos.'
+    : c.includes('email-already-in-use') ? 'Ese correo ya tiene cuenta: pulsa «Entrar».'
+    : c.includes('weak-password') ? 'La contraseña tiene que tener al menos 6 caracteres.'
+    : c.includes('popup-closed') || c.includes('cancelled-popup') ? ''
+    : 'No se ha podido conectar' + (c ? ' (' + c + ')' : '') + '.';
+  nubeEstado(NUBE.user ? 'error' : 'off');
+  if (NUBE.err) toast(NUBE.err);
+}
+function aplicarRemoto(r) {
+  let d; try { d = JSON.parse(r.json); } catch (e) { return; }
+  localStorage.setItem(KEY, JSON.stringify(d)); DB = cargar();
+  setSyncMeta({ t: r.t, pend: false });
+  render();
+}
+async function subir() {
+  if (!NUBE.user || !NUBE.fb) return;
+  clearTimeout(NUBE.timer);
+  const json = JSON.stringify(DB), t = Date.now();
+  if (json.length > 900000) { NUBE.err = 'Hay demasiados datos para guardarlos en un solo bloque.'; return nubeEstado('error'); }
+  nubeEstado('subiendo');
+  try { await NUBE.fb.fs.setDoc(nubeDoc(), { json, t, v: APP_VERSION }); setSyncMeta({ t, pend: false }); nubeEstado('ok'); }
+  catch (e) { nubeError(e); }
+}
+async function nubeConectar(u) {
+  const m = syncMeta();
+  if (m.uid && m.uid !== u.uid) setSyncMeta({ t: 0 });   // otra cuenta: no dar por buena la versión anterior
+  setSyncMeta({ uid: u.uid, email: u.email || '', redir: 0 });
+  nubeEstado('subiendo');
+  try {
+    const snap = await NUBE.fb.fs.getDoc(nubeDoc()), meta = syncMeta();
+    const vacio = !DB.alumnos.length && !DB.marcas.length && !Object.keys(DB.sesiones).length;
+    if (!snap.exists()) { await subir(); toast('Tus datos ya están en la nube'); }
+    else {
+      const r = snap.data();
+      if (r.t === meta.t) { if (meta.pend) await subir(); else nubeEstado('ok'); }
+      else if (vacio || (meta.t && !meta.pend)) { aplicarRemoto(r); nubeEstado('ok'); toast('Datos cargados de la nube'); }
+      else {
+        let d = null; try { d = JSON.parse(r.json); } catch (e) {}
+        const usarNube = d && confirm(`En la nube hay ${cuenta(d)}.\nEn este dispositivo hay ${cuenta(DB)}.\n\n¿Usar los de la NUBE? (Cancelar = quedarse con los de este dispositivo y subirlos)`);
+        if (usarNube) { aplicarRemoto(r); nubeEstado('ok'); } else await subir();
+      }
+    }
+  } catch (e) { return nubeError(e); }
+  if (NUBE.unsub) NUBE.unsub();
+  NUBE.unsub = NUBE.fb.fs.onSnapshot(nubeDoc(), snap => {
+    if (snap.metadata.hasPendingWrites || !snap.exists()) return;
+    const r = snap.data(), meta = syncMeta();
+    if (r.t === meta.t || meta.pend || r.t < (meta.t || 0)) return;
+    aplicarRemoto(r); nubeEstado('ok');
+  }, nubeError);
+}
+function nubeEstado(e) {
+  NUBE.estado = e; if (e !== 'error') NUBE.err = '';
+  const box = document.getElementById('nubeBox'); if (box) box.innerHTML = nubeHtml();
+}
+function nubeHtml() {
+  const m = syncMeta();
+  if (NUBE.user) {
+    const txt = { ok: 'Todo guardado en la nube.', subiendo: 'Guardando…', error: NUBE.err || 'Error al guardar.', off: '' }[NUBE.estado] || '';
+    return `<div class="card small"><b>Conectado</b>${NUBE.user.email ? ' como ' + esc(NUBE.user.email) : ''}<br><span class="mut">${esc(txt)}${!navigator.onLine ? ' Sin internet: se subirá cuando vuelva.' : ''}</span></div>
+      <div class="btns"><button class="btn" data-a="nubeSubir">Guardar ahora</button><button class="btn" data-a="nubeSalir">Salir</button></div>`;
+  }
+  if (m.uid && NUBE.estado === 'off' && !NUBE.fb) return `<div class="card small mut">Conectando…</div>`;
+  return `<div class="card small mut">Entra con tu cuenta para guardar todo en internet y verlo igual en el móvil y en el ordenador. Solo tú puedes ver tus datos.</div>
+    <button class="btn pri full" data-a="nubeGoogle">Entrar con Google</button>
+    <details style="margin-top:10px"><summary class="small mut">Entrar con correo y contraseña</summary>
+      <label class="f"><span>Correo</span><input class="in" id="nubeMail" type="email" autocomplete="username"></label>
+      <label class="f"><span>Contraseña</span><input class="in" id="nubePass" type="password" autocomplete="current-password"></label>
+      <div class="btns"><button class="btn" data-a="nubeMail" data-crear="">Entrar</button><button class="btn" data-a="nubeMail" data-crear="1">Crear cuenta</button></div>
+    </details>`;
+}
+async function nubeGoogle() {
+  let fb; try { fb = await fbCargar(); } catch (e) { return toast('Sin conexión con Firebase. Prueba con internet.'); }
+  try { await fb.auth.signInWithPopup(fb.A, new fb.auth.GoogleAuthProvider()); }
+  catch (e) {
+    if (/popup-blocked|operation-not-supported/.test(e.code || '')) { try { setSyncMeta({ redir: 1 }); return await fb.auth.signInWithRedirect(fb.A, new fb.auth.GoogleAuthProvider()); } catch (e2) { return nubeError(e2); } }
+    nubeError(e);
+  }
+}
+async function nubeMail(crear) {
+  const mail = $('#nubeMail').value.trim(), pass = $('#nubePass').value;
+  if (!mail || !pass) return toast('Escribe el correo y la contraseña');
+  let fb; try { fb = await fbCargar(); } catch (e) { return toast('Sin conexión con Firebase. Prueba con internet.'); }
+  try { await (crear ? fb.auth.createUserWithEmailAndPassword : fb.auth.signInWithEmailAndPassword)(fb.A, mail, pass); }
+  catch (e) { nubeError(e); }
+}
+async function nubeSalir() {
+  if (!confirm('¿Salir de la nube? Los datos se quedan en este dispositivo, pero dejarán de guardarse en internet.')) return;
+  if (syncMeta().pend) await subir();
+  localStorage.removeItem(SKEY);
+  try { await NUBE.fb.auth.signOut(NUBE.fb.A); } catch (e) {}
+}
+window.addEventListener('online', () => { if (NUBE.user && syncMeta().pend) subir(); nubeEstado(NUBE.estado); });
+window.addEventListener('offline', () => nubeEstado(NUBE.estado));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 
 /* =====================================================================
@@ -1275,8 +1410,10 @@ function hojaAjustes() {
     <label class="f"><span>Nombre del club</span><input class="in" id="ajClub" value="${esc(DB.cfg.club || CLUB.nombre)}"></label>
     <label class="f"><span>Subtítulo</span><input class="in" id="ajSub" value="${esc(DB.cfg.sub || CLUB.sub)}"></label>
     <button class="btn pri full" data-a="guardarAjustes">Guardar</button>
+    <h2>Nube</h2>
+    <div id="nubeBox">${nubeHtml()}</div>
     <h2>Copia de seguridad</h2>
-    <div class="card small mut">Todo se guarda en este móvil. Descarga una copia de vez en cuando (y antes de cambiar de móvil) para no perder nada.</div>
+    <div class="card small mut">Además de la nube, puedes descargar una copia en un archivo. Si no usas la nube, hazlo de vez en cuando (y antes de cambiar de móvil) para no perder nada.</div>
     <div class="btns"><button class="btn" data-a="exportar">Descargar copia</button><button class="btn" data-a="importar">Cargar copia</button></div>
     <input type="file" id="ajFile" accept="application/json,.json" hidden>`);
   $('#ajFile').onchange = async e => {
@@ -1285,7 +1422,7 @@ function hojaAjustes() {
       const d = JSON.parse(await file.text());
       if (!d || !Array.isArray(d.alumnos) || !Array.isArray(d.marcas)) throw 0;
       if (!confirm('Se sustituirán los datos de este móvil por los de la copia. ¿Seguir?')) return;
-      localStorage.setItem(KEY, JSON.stringify(d)); DB = cargar(); cerrar(true); render(); toast('Copia cargada');
+      localStorage.setItem(KEY, JSON.stringify(d)); DB = cargar(); guardar(); cerrar(true); render(); toast('Copia cargada');
     } catch (err) { toast('Ese archivo no es una copia válida'); }
   };
 }
@@ -1398,6 +1535,10 @@ const ACT = {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
   importar: () => $('#ajFile').click(),
+  nubeGoogle: () => nubeGoogle(),
+  nubeMail: d => nubeMail(!!d.crear),
+  nubeSalir: () => nubeSalir(),
+  nubeSubir: () => subir(),
 };
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t) { cerrar(true); return ir(t.dataset.tab); }
@@ -1548,6 +1689,7 @@ importarEntreno();
 importarDia();
 render();
 checkUpdate();
+if (syncMeta().uid || syncMeta().redir) fbCargar().catch(() => {});
 </script>
 </body>
 </html>
