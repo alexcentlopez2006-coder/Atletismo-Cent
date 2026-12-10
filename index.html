@@ -113,6 +113,18 @@ button.li:active{background:var(--card2)}
 .cal .d.fest{color:#c2c4ca;text-decoration:line-through;background:repeating-linear-gradient(135deg,#f1f1f3 0 4px,transparent 4px 8px)}
 .cal .d.canc{color:var(--red);text-decoration:line-through;border:1.5px dashed rgba(212,32,42,.5);background:none}
 .cal .d.today{box-shadow:0 0 0 2px #111;}
+.cal .d.exam{background:linear-gradient(135deg,#f6dc7d,#c9971c);color:#3b2a00;border:1.5px solid #b8860b}
+.cal .d.exam .dots i{background:#3b2a00}
+.oro{background:linear-gradient(135deg,#fff7dc,#fbe7a6);border:1.5px solid #d4a72c !important}
+.oro .kicker{color:#8a6300}
+.btn.gold{background:linear-gradient(135deg,#f3d36b,#c9971c);border-color:#c9971c;color:#2b1e00}
+.ej-sug{display:flex;flex-wrap:wrap;gap:6px;margin:-4px 0 12px}
+.ej-sug button{height:30px;padding:0 10px;border-radius:99px;background:#fff;border:1px solid var(--line);font-size:12px;font-weight:700;color:var(--mut)}
+.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl th{font-size:11px;color:var(--mut);font-weight:700;text-align:right;padding:6px 4px}
+.tbl th:first-child,.tbl td:first-child{text-align:left}
+.tbl td{padding:8px 4px;border-top:1px solid var(--line);text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.tbl td:first-child{white-space:normal;font-weight:700}
 .cal .d .dots{position:absolute;bottom:4px;display:flex;gap:3px}
 .cal .d .dots i{width:5px;height:5px;border-radius:50%;background:#111}
 .cal .d.done .dots i{background:#fff}
@@ -215,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '8';
+const APP_VERSION = '9';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -256,6 +268,19 @@ const MODALIDADES = [
   { id: 'alt',  nombre: 'Salto de altura',     tipo: 'd', pruebas: ['Altura'] },
   { id: 'rel',  nombre: 'Relevos',             tipo: 't', pruebas: ['4×100', '4×400'], equipo: true },
 ];
+
+// Día de examen (cada 2 meses): las pruebas que se hacen y con las que se puntúa la liga.
+// tipo 't' = tiempo (menos es mejor), 'd' = distancia (más es mejor)
+const EXAMEN = [
+  { id: 'cooper', nombre: 'Test de Cooper', corto: 'Cooper', tipo: 'd', ayuda: 'Metros en 12 minutos (ej.: 2850)' },
+  { id: 'peso', nombre: 'Lanzamiento de peso', corto: 'Peso', tipo: 'd', ayuda: 'Metros (ej.: 9,45)' },
+  { id: 'long', nombre: 'Salto de longitud', corto: 'Long.', tipo: 'd', ayuda: 'Metros (ej.: 5,20)' },
+  { id: 'velp', nombre: 'Velocidad desde parado', corto: 'V. par.', tipo: 't', ayuda: 'Segundos (ej.: 4,35)' },
+  { id: 'vell', nombre: 'Velocidad lanzada', corto: 'V. lanz.', tipo: 't', ayuda: 'Segundos (ej.: 3,40)' },
+];
+const EXAMEN_CADA_MESES = 2;
+// Ejercicios típicos para elegir rápido al apuntar un entreno
+const EJ_RAPIDOS = ['Calentamiento', 'Carrera continua', 'Series', 'Fartlek', 'Cuestas', 'Técnica de carrera', 'Salidas', 'Multisaltos', 'Fuerza', 'Técnica de peso', 'Técnica de longitud', 'Técnica de altura', 'Relevos', 'Estiramientos'];
 
 // Alumnos iniciales (pendiente de la lista). {id, nombre, cat}
 const ALUMNOS = [];
@@ -332,8 +357,8 @@ const nombreCorto = id => {
 
 function fmt(v, tipo) {
   if (v == null || isNaN(v)) return '—';
-  if (tipo === 'd') return v.toFixed(2).replace('.', ',') + ' m';
-  if (v >= 60) { const m = Math.floor(v / 60); const s = v - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0').replace('.', ',')}`; }
+  if (tipo === 'd') return v >= 100 ? Math.round(v) + ' m' : v.toFixed(2).replace('.', ',') + ' m';
+  if (v >= 60) { const m = Math.floor(v / 60); const s = v - m * 60; return `${m}:${s.toFixed(2).padStart(5, '0').replace('.', ',').replace(/,00$/, '')}`; }
   return v.toFixed(2).replace('.', ',') + ' s';
 }
 function leerMarca(txt, tipo) {
@@ -379,7 +404,43 @@ function infoDia(f) {
     hecho: !!(s.hecho && s.hecho.trim()) || listaPasada,
     comps: compsNuestras().filter(c => c.fecha === f),
     marcas: DB.marcas.filter(m => m.fecha === f),
+    examen: !!s.examen, ejercicios: s.ejercicios || [],
   };
+}
+const examenes = () => Object.keys(DB.sesiones).filter(f => DB.sesiones[f].examen).sort();
+const examenConDatos = f => { const r = (DB.sesiones[f]?.examen?.res) || {}; return Object.values(r).some(o => Object.keys(o).length); };
+function addMeses(f, n) { const d = pd(f); d.setMonth(d.getMonth() + n); return ymd(d); }
+// Puntos del examen (provisional): en cada prueba, 100 al mejor del grupo y al resto en proporción a su marca.
+function puntosExamen(f) {
+  const res = DB.sesiones[f]?.examen?.res || {}, out = {};
+  for (const P of EXAMEN) {
+    const vals = Object.entries(res[P.id] || {}).filter(([id, v]) => alumno(id) && v > 0);
+    if (!vals.length) continue;
+    const best = P.tipo === 't' ? Math.min(...vals.map(x => x[1])) : Math.max(...vals.map(x => x[1]));
+    for (const [id, v] of vals) {
+      const pts = Math.round((P.tipo === 't' ? best / v : v / best) * 1000) / 10;
+      (out[id] ||= { total: 0, por: {} }).por[P.id] = pts; out[id].total = Math.round((out[id].total + pts) * 10) / 10;
+    }
+  }
+  return out;
+}
+function liga() {
+  const tabla = {};
+  for (const f of examenes()) {
+    const pe = puntosExamen(f);
+    for (const id in pe) { const t = (tabla[id] ||= { id, total: 0, n: 0 }); t.total = Math.round((t.total + pe[id].total) * 10) / 10; t.n++; }
+  }
+  return Object.values(tabla).sort((a, b) => b.total - a.total);
+}
+function examenAnterior(f, aid, pid) {
+  const prev = examenes().filter(x => x < f).reverse();
+  for (const x of prev) { const v = DB.sesiones[x].examen.res?.[pid]?.[aid]; if (v) return { f: x, v }; }
+  return null;
+}
+function leerVarias(txt, tipo) {
+  const partes = String(txt || '').replace(/,\s+/g, ' ').split(/[\s;\/]+/).filter(Boolean);
+  const vals = partes.map(x => leerMarca(x, tipo));
+  return vals.some(v => v == null || isNaN(v)) ? null : vals;
 }
 function siguienteEntreno(desde, incluir = true) {
   let f = incluir ? desde : addD(desde, 1);
@@ -509,6 +570,18 @@ function vInicio() {
       <div class="btns"><button class="btn" data-a="dia" data-f="${sig}">${ds.s.plan ? 'Ver entreno' : 'Preparar entreno'}</button></div>` : ''}
     </div>`;
   }
+  // Día de examen
+  const exFut = examenes().filter(f => f >= h);
+  if (exFut.length) {
+    const fe = exFut[0], n = diasEntre(h, fe);
+    html += `<h2>Día de examen</h2><button class="card oro" style="display:block;width:100%;text-align:left" data-a="${n === 0 ? 'examen' : 'dia'}" data-f="${fe}">
+      <div class="kicker">${n === 0 ? '¡Hoy es día de examen!' : n === 1 ? 'Mañana' : `Dentro de ${n} días`}</div>
+      <div class="big" style="font-size:22px">${fLarga(fe)}</div>
+      <div class="small" style="color:#6b5200">${EXAMEN.map(P => P.nombre).join(' · ')}</div></button>`;
+  } else {
+    html += `<h2>Día de examen</h2><div class="card oro"><div class="small" style="color:#6b5200">No hay examen programado. Lo recomendable es uno cada ${EXAMEN_CADA_MESES} meses.</div>
+      <div class="btns"><button class="btn gold" data-a="programarExamen">Programar el siguiente</button></div></div>`;
+  }
   // Avisos
   const avisos = DB.avisos.filter(a => !a.hasta || a.hasta >= h);
   html += `<h2>Avisos <button class="lnk" data-a="nuevoAviso">+ Añadir</button></h2>`;
@@ -561,11 +634,12 @@ function vEntreno() {
   for (let dd = 1; dd <= nd; dd++) {
     const f = `${y}-${pad(m)}-${pad(dd)}`, x = infoDia(f);
     let cls = 'd';
-    if (x.entreno) cls += (x.hecho && f <= h) ? ' done' : ' tr';
+    if (x.examen) cls += ' exam';
+    else if (x.entreno) cls += (x.hecho && f <= h) ? ' done' : ' tr';
     else if (x.s.estado === 'cancelado') cls += ' canc';
     else if (x.festivo) cls += ' fest';
     if (f === h) cls += ' today';
-    const dots = (x.comps.length ? '<i></i>' : '') + (x.marcas.length ? '<i class="m"></i>' : '');
+    const dots = (x.comps.length ? '<i></i>' : '') + ((x.marcas.length || x.ejercicios.some(e => Object.keys(e.res || {}).length)) ? '<i class="m"></i>' : '');
     cells += `<button class="${cls}" data-a="dia" data-f="${f}">${dd}${dots ? `<span class="dots">${dots}</span>` : ''}</button>`;
   }
   const ent = Object.keys(DB.sesiones).filter(f => f <= h && infoDia(f).entreno && infoDia(f).hecho).length;
@@ -579,6 +653,7 @@ function vEntreno() {
       <span><i style="border:1.5px solid var(--tartan)"></i>Entreno</span>
       <span><i style="background:var(--tartan)"></i>Hecho</span>
       <span><i style="background:repeating-linear-gradient(135deg,#d5d6da 0 3px,transparent 3px 6px)"></i>Festivo</span>
+      <span><i style="background:linear-gradient(135deg,#f6dc7d,#c9971c)"></i>Examen</span>
       <span><i style="background:#111;border-radius:50%;width:8px;height:8px"></i>Competición</span>
       <span><i style="background:#9a9ea6;border-radius:50%;width:8px;height:8px"></i>Marcas</span>
     </div>
@@ -594,6 +669,14 @@ function vEntreno() {
 function vProgresos() {
   const lista = progresos(UI.progMod);
   let html = `<div class="chips" style="margin-top:16px"><button class="chip ${!UI.progMod ? 'on' : ''}" data-a="progMod" data-id="">Todas</button>${MODALIDADES.filter(M => !M.equipo).map(M => `<button class="chip ${UI.progMod === M.id ? 'on' : ''}" data-a="progMod" data-id="${M.id}">${M.nombre}</button>`).join('')}</div>`;
+  const tabla = liga(), exs = examenes().filter(examenConDatos);
+  if (!UI.progMod) {
+    html += `<h2>Liga de exámenes</h2>`;
+    html += tabla.length ? `<div class="card oro" style="padding:10px 14px"><table class="tbl"><tr><th>Alumno</th><th>Exámenes</th><th>Puntos</th></tr>
+      ${tabla.map((t, i) => `<tr><td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1 + '.'} ${esc(nombreA(t.id))}</td><td>${t.n}</td><td><b>${Math.round(t.total)}</b></td></tr>`).join('')}</table></div>
+      <div class="list">${exs.map(f => `<button class="li" data-a="resExamen" data-f="${f}"><div class="datebox"><b>${pd(f).getDate()}</b><span>${MES[pd(f).getMonth()].slice(0, 3)}</span></div><div class="main"><b>Examen del ${fCorta(f)} ${pd(f).getFullYear()}</b><span>Ver resultados y puntos</span></div>${IC.chev}</button>`).join('')}</div>`
+      : `<div class="card oro small" style="color:#6b5200">Cuando apuntes los resultados de un día de examen, aquí saldrá la clasificación con los puntos de cada uno.</div>`;
+  }
   const mejoran = lista.filter(x => x.ganancia > 0.0001);
   html += `<h2>Quién más ha mejorado</h2>`;
   html += mejoran.length ? mejoran.slice(0, 15).map((x, i) => {
@@ -696,7 +779,15 @@ function hojaDia(f) {
   let sub = x.entreno ? (x.s.estado === 'extra' ? 'Entreno extra' : 'Día de entreno') : (x.motivo || 'No hay entreno');
   let b = '';
   if (x.comps.length) b += x.comps.map(c => `<button class="card" data-a="editComp" data-id="${c.id}" style="display:block;width:100%;text-align:left;border:2px solid var(--tartan)"><div class="kicker">Competición</div><b>${esc(c.nombre)}</b><div class="mut small">${[c.hora, c.lugar].filter(Boolean).map(esc).join(' · ')}</div><div class="small" style="margin-top:6px;font-weight:700">Van: ${inscritos(c).map(nombreCorto).map(esc).join(', ')}</div></button>`).join('');
+  if (x.examen) {
+    const res = x.s.examen.res || {}, hechas = EXAMEN.filter(P => Object.keys(res[P.id] || {}).length).length;
+    b += `<div class="card oro"><div class="kicker">Día de examen</div><b style="font-size:17px">${hechas ? `${hechas} de ${EXAMEN.length} pruebas apuntadas` : 'Pruebas: ' + EXAMEN.map(P => P.nombre).join(', ')}</b>
+      <div class="btns"><button class="btn gold" data-a="examen" data-f="${f}">Apuntar resultados</button>${hechas ? `<button class="btn" data-a="resExamen" data-f="${f}">Ver resultados</button>` : ''}</div></div>`;
+  }
   if (x.entreno) {
+    b += `<h2>Ejercicios <button class="lnk" data-a="ejercicio" data-f="${f}">+ Añadir</button></h2>`;
+    b += x.ejercicios.length ? `<div class="list">${x.ejercicios.map(e => { const n = Object.keys(e.res || {}).length; return `<button class="li" data-a="ejercicio" data-f="${f}" data-id="${e.id}"><div class="main"><b>${esc(e.nombre)}</b><span>${[e.detalle, e.tipo ? (n ? `${n} con ${e.tipo === 't' ? 'tiempos' : 'marcas'}` : `Sin ${e.tipo === 't' ? 'tiempos' : 'marcas'} todavía`) : ''].filter(Boolean).map(esc).join(' · ')}</span></div>${IC.chev}</button>`; }).join('')}</div>`
+      : `<div class="card empty" style="padding:12px">Apunta los ejercicios que habéis hecho y, si quieres, los tiempos de cada uno.</div>`;
     b += `<label class="f"><span>Qué toca (plan)</span><textarea class="in" id="dPlan" placeholder="Ej.: Calentamiento 15' · 6×60 m rec. 2' · técnica de salida · estiramientos">${esc(x.s.plan || '')}</textarea></label>
       <label class="f"><span>Qué hemos hecho / notas</span><textarea class="in" id="dHecho" placeholder="Cómo ha ido, cambios, quién ha destacado…">${esc(x.s.hecho || '')}</textarea></label>
       <div class="btns" style="margin-top:0"><button class="btn pri" data-a="guardarDia" data-f="${f}">Guardar</button></div>
@@ -705,13 +796,97 @@ function hojaDia(f) {
         <button class="li" data-a="apuntarMarcas" data-f="${f}"><div class="main"><b>Marcas de este día</b><span>${x.marcas.length ? x.marcas.length + ' apuntada' + (x.marcas.length === 1 ? '' : 's') : 'Ninguna todavía'}</span></div>${IC.chev}</button>
       </div>`;
     if (x.marcas.length) b += `<div class="list">${x.marcas.map(m => { const M = mod(m.mod); return `<div class="li"><div class="main"><b>${m.equipo ? esc(m.equipo.map(nombreCorto).join(', ')) : esc(nombreA(m.alumno))}</b><span>${esc(M.nombre)} · ${esc(m.prueba)}</span></div><span class="mk">${fmt(m.valor, M.tipo)}</span></div>`; }).join('')}</div>`;
+    b += x.examen ? `<button class="btn full" style="margin-bottom:10px" data-a="quitarExamen" data-f="${f}">Quitar día de examen</button>`
+      : `<button class="btn gold full" style="margin-bottom:10px" data-a="marcarExamen" data-f="${f}">Marcar como día de examen</button>`;
     b += x.habitual ? `<button class="btn danger full" data-a="cancelarDia" data-f="${f}">Cancelar este entreno</button>`
       : `<button class="btn danger full" data-a="quitarExtra" data-f="${f}">Quitar entreno extra</button>`;
   } else {
     if (x.s.estado === 'cancelado') b += `<div class="card"><div class="mut">Cancelado: ${esc(x.motivo)}</div></div><button class="btn full" data-a="recuperarDia" data-f="${f}">Volver a poner el entreno</button>`;
-    else b += `<div class="card empty">${x.motivo ? esc(x.motivo) + '. ' : ''}Este día no hay entreno.</div><button class="btn full" data-a="extraDia" data-f="${f}">${IC.plus} Añadir entreno extra este día</button>`;
+    else b += `<div class="card empty">${x.motivo ? esc(x.motivo) + '. ' : ''}Este día no hay entreno.</div><button class="btn full" data-a="extraDia" data-f="${f}">${IC.plus} Añadir entreno extra este día</button>
+      <button class="btn gold full" style="margin-top:10px" data-a="marcarExamen" data-f="${f}">Poner examen este día</button>`;
   }
-  abrir(fLarga(f), sub, b);
+  abrir(fLarga(f), x.examen ? 'Día de examen' : sub, b);
+}
+
+/* ---------- Ejercicios de un entreno ---------- */
+function hojaEjercicio(f, id) {
+  const s = sesion(f), e = id ? (s.ejercicios || []).find(x => x.id === id) : { nombre: '', detalle: '', tipo: '', res: {} };
+  if (!e) return hojaDia(f);
+  const as = s.asist || {};
+  const lista = alumnosOrd().sort((a, b) => (as[b.id] === true) - (as[a.id] === true));
+  const ph = t => t === 'd' ? 'Ej.: 4,85 5,02' : 'Ej.: 1:25 1:27 1:30';
+  abrir(id ? 'Ejercicio' : 'Nuevo ejercicio', fLarga(f), `
+    <label class="f"><span>Ejercicio</span><input class="in" id="ejNom" value="${esc(e.nombre)}" placeholder="Ej.: Series de 400 m" autocomplete="off"></label>
+    ${id ? '' : `<div class="ej-sug">${EJ_RAPIDOS.map(n => `<button data-a="ejSug" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`}
+    <label class="f"><span>Series, repeticiones, descanso…</span><input class="in" id="ejDet" value="${esc(e.detalle || '')}" placeholder="Ej.: 6×400 m · rec. 2'" autocomplete="off"></label>
+    <label class="f"><span>¿Apuntas lo que hace cada uno?</span><select class="in" id="ejTipo"><option value="">No</option><option value="t" ${e.tipo === 't' ? 'selected' : ''}>Sí, tiempos</option><option value="d" ${e.tipo === 'd' ? 'selected' : ''}>Sí, distancias (metros)</option></select></label>
+    <div id="ejRes" style="${e.tipo ? '' : 'display:none'}">
+      <div class="mut small" style="margin-bottom:8px">Si hace varias series, sepáralas con espacios. Deja en blanco a quien no lo haya hecho.</div>
+      ${DB.alumnos.length ? `<div class="list">${lista.map(a => `<div class="li"><div class="main"><b>${esc(a.nombre)}</b>${as[a.id] === false ? '<span>Ha faltado</span>' : ''}</div><input class="in ejIn" data-al="${a.id}" style="width:150px;height:42px;text-align:right;font-weight:700" inputmode="text" placeholder="${ph(e.tipo)}" value="${esc((e.res?.[a.id] || []).map(v => fmt(v, e.tipo).replace(/ [sm]$/, '')).join(' '))}"></div>`).join('')}</div>` : '<div class="card empty">Añade primero los alumnos.</div>'}
+    </div>
+    <button class="btn pri full" data-a="guardarEj" data-f="${f}" data-id="${id || ''}">Guardar</button>
+    ${id ? `<button class="btn danger full" style="margin-top:10px" data-a="borrarEj" data-f="${f}" data-id="${id}">Borrar ejercicio</button>` : ''}`);
+  $('#ejTipo').onchange = ev => { const t = ev.target.value; $('#ejRes').style.display = t ? '' : 'none'; document.querySelectorAll('.ejIn').forEach(i => i.placeholder = ph(t)); };
+}
+function guardarEj(f, id) {
+  const nombre = $('#ejNom').value.trim(); if (!nombre) return toast('Pon el nombre del ejercicio');
+  const tipo = $('#ejTipo').value, res = {};
+  if (tipo) for (const inp of document.querySelectorAll('.ejIn')) {
+    if (!inp.value.trim()) continue;
+    const vals = leerVarias(inp.value, tipo);
+    if (!vals) { inp.focus(); return toast('No entiendo: ' + inp.value); }
+    res[inp.dataset.al] = vals;
+  }
+  const s = sesion(f); s.ejercicios ||= [];
+  if (!infoDia(f).entreno) s.estado = 'extra';
+  if (id) Object.assign(s.ejercicios.find(x => x.id === id), { nombre, detalle: $('#ejDet').value.trim(), tipo, res });
+  else s.ejercicios.push({ id: uid(), nombre, detalle: $('#ejDet').value.trim(), tipo, res });
+  guardar(); render(); toast('Ejercicio guardado'); hojaDia(f);
+}
+
+/* ---------- Día de examen ---------- */
+function hojaExamen(f, pid) {
+  const s = sesion(f); s.examen ||= { res: {} };
+  const P = EXAMEN.find(x => x.id === pid) || EXAMEN.find(x => !Object.keys(s.examen.res[x.id] || {}).length) || EXAMEN[0];
+  const res = s.examen.res[P.id] || {}, as = s.asist || {};
+  const lista = alumnosOrd().sort((a, b) => (as[b.id] === true) - (as[a.id] === true));
+  abrir('Examen · ' + P.nombre, fLarga(f), `
+    <div class="chips">${EXAMEN.map(x => `<button class="chip ${x.id === P.id ? 'on' : ''}" data-a="examen" data-f="${f}" data-p="${x.id}">${Object.keys(s.examen.res[x.id] || {}).length ? '✓ ' : ''}${esc(x.nombre)}</button>`).join('')}</div>
+    <div class="mut small" style="margin-bottom:8px">${esc(P.ayuda)}. Deja en blanco a quien no la haga.</div>
+    ${DB.alumnos.length ? `<div class="list">${lista.map(a => { const ant = examenAnterior(f, a.id, P.id); return `<div class="li"><div class="main"><b>${esc(a.nombre)}</b><span>${ant ? `Examen anterior: ${fmt(ant.v, P.tipo)}` : 'Primer examen'}${as[a.id] === false ? ' · ha faltado' : ''}</span></div><input class="mkin exIn" data-al="${a.id}" inputmode="decimal" value="${res[a.id] ? fmt(res[a.id], P.tipo).replace(/ [sm]$/, '') : ''}"></div>`; }).join('')}</div>` : '<div class="card empty">Añade primero los alumnos.</div>'}
+    <button class="btn gold full" data-a="guardarExamen" data-f="${f}" data-p="${P.id}">Guardar ${esc(P.nombre.toLowerCase())}</button>
+    <button class="btn full" style="margin-top:10px" data-a="resExamen" data-f="${f}">Ver resultados y puntos</button>`);
+}
+function guardarExamen(f, pid) {
+  const P = EXAMEN.find(x => x.id === pid), res = {};
+  for (const inp of document.querySelectorAll('.exIn')) {
+    let v = leerMarca(inp.value, P.tipo);
+    if (v == null) continue;
+    if (isNaN(v)) { inp.focus(); return toast('Marca no válida: ' + inp.value); }
+    if (P.id === 'cooper' && v < 10) v = Math.round(v * 1000);      // "2.850" = 2850 m
+    res[inp.dataset.al] = v;
+  }
+  const s = sesion(f); s.examen ||= { res: {} }; s.examen.res[pid] = res; guardar(); render();
+  toast(Object.keys(res).length + ' resultados guardados');
+  const sig = EXAMEN.find(x => !Object.keys(s.examen.res[x.id] || {}).length);
+  sig ? hojaExamen(f, sig.id) : hojaResultados(f);
+}
+function hojaResultados(f) {
+  const s = DB.sesiones[f]; if (!s?.examen) return;
+  const pe = puntosExamen(f), res = s.examen.res || {};
+  const orden = Object.keys(pe).sort((a, b) => pe[b].total - pe[a].total);
+  let b = `<h2>Clasificación del examen</h2>`;
+  b += orden.length ? `<div class="card" style="padding:10px 14px"><table class="tbl"><tr><th>Alumno</th>${EXAMEN.map(P => `<th>${esc(P.corto)}</th>`).join('')}<th>Total</th></tr>
+    ${orden.map((id, i) => `<tr><td>${i + 1}. ${esc(nombreCorto(id))}</td>${EXAMEN.map(P => `<td>${pe[id].por[P.id] != null ? Math.round(pe[id].por[P.id]) : '—'}</td>`).join('')}<td><b>${Math.round(pe[id].total)}</b></td></tr>`).join('')}</table>
+    <div class="mut small" style="margin-top:8px">Puntos provisionales: en cada prueba 100 al mejor del grupo y el resto en proporción a su marca (máximo ${EXAMEN.length * 100}).</div></div>` : '<div class="card empty">Todavía no hay resultados.</div>';
+  for (const P of EXAMEN) {
+    const vals = Object.entries(res[P.id] || {}).filter(([id]) => alumno(id)).sort((a, b) => P.tipo === 't' ? a[1] - b[1] : b[1] - a[1]);
+    if (!vals.length) continue;
+    b += `<h2>${esc(P.nombre)}</h2><div class="list">${vals.map(([id, v], i) => { const ant = examenAnterior(f, id, P.id), d = ant ? delta(P.tipo, ant.v, v) : null;
+      return `<button class="li" data-a="ficha" data-id="${id}"><span class="pill ${i === 0 ? 'y' : ''}" style="width:26px;justify-content:center">${i + 1}</span><div class="main"><b>${esc(nombreA(id))}</b>${ant ? `<span>Antes ${fmt(ant.v, P.tipo)}</span>` : ''}</div><div class="mkcol"><div class="mk">${fmt(v, P.tipo)}</div>${d ? `<div class="delta ${d.cls}">${P.id === 'cooper' ? d.txt.replace(/,\d+ m$/, ' m') : d.txt}</div>` : ''}</div></button>`; }).join('')}</div>`;
+  }
+  b += `<button class="btn gold full" data-a="examen" data-f="${f}">Apuntar o corregir resultados</button>`;
+  abrir('Resultados del examen', fLarga(f), b);
 }
 
 /* ---------- Modalidad ---------- */
@@ -822,6 +997,13 @@ function hojaFicha(aid) {
         : `<div class="prog"><span class="mut">Marca</span><b>${fmt(r.ultima.valor, M.tipo)}</b><span class="mut">· ${fCorta(r.ultima.fecha)}</span></div>`}
       <div class="mut small" style="margin-top:4px">Mejor marca ${fmt(r.best.valor, M.tipo)} · ${r.h.length} marca${r.h.length === 1 ? '' : 's'}</div></button>`;
   }).join('') : `<div class="card empty">Sin marcas todavía.</div>`;
+  const susEx = examenes().filter(f => EXAMEN.some(P => DB.sesiones[f].examen.res?.[P.id]?.[aid]));
+  if (susEx.length) b += `<h2>Exámenes</h2><div class="card" style="padding:10px 14px"><table class="tbl"><tr><th>Prueba</th>${susEx.map(f => `<th>${fCorta(f)}</th>`).join('')}</tr>
+    ${EXAMEN.map(P => `<tr><td>${esc(P.nombre)}</td>${susEx.map(f => { const v = DB.sesiones[f].examen.res?.[P.id]?.[aid]; return `<td>${v ? fmt(v, P.tipo) : '—'}</td>`; }).join('')}</tr>`).join('')}
+    <tr><td>Puntos</td>${susEx.map(f => `<td><b>${Math.round(puntosExamen(f)[aid]?.total || 0)}</b></td>`).join('')}</tr></table></div>`;
+  const susEj = [];
+  for (const f of Object.keys(DB.sesiones).sort().reverse()) for (const e of DB.sesiones[f].ejercicios || []) if (e.tipo && e.res?.[aid]) susEj.push({ f, e, v: e.res[aid] });
+  if (susEj.length) b += `<h2>Entrenos</h2><div class="list">${susEj.slice(0, 10).map(({ f, e, v }) => `<button class="li" data-a="ejercicio" data-f="${f}" data-id="${e.id}"><div class="main"><b>${esc(e.nombre)}${e.detalle ? ' · ' + esc(e.detalle) : ''}</b><span>${fLarga(f)}</span></div><div class="mkcol" style="max-width:45%;white-space:normal"><div class="mk" style="font-size:14px;white-space:normal">${v.map(x => fmt(x, e.tipo)).join(' · ')}</div></div></button>`).join('')}</div>`;
   const susComps = DB.comps.filter(c => (c.inscritos || []).includes(aid) && c.fecha >= hoy()).sort((x, y) => x.fecha.localeCompare(y.fecha));
   if (susComps.length) b += `<h2>Va a competir</h2><div class="list">${susComps.map(compLi).join('')}</div>`;
   const rel = DB.marcas.filter(m => m.equipo && m.equipo.includes(aid));
@@ -1098,6 +1280,25 @@ const ACT = {
   asis: d => { const s = sesion(UI.listaFecha); s.asist ||= {}; const v = d.v === '1'; if (s.asist[d.id] === v) delete s.asist[d.id]; else s.asist[d.id] = v; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); },
   todosVinieron: () => { const s = sesion(UI.listaFecha); s.asist ||= {}; for (const a of DB.alumnos) if (!(a.id in s.asist)) s.asist[a.id] = true; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); toast('Marcados los que faltaban'); },
   ficha: d => hojaFicha(d.id),
+  ejercicio: d => hojaEjercicio(d.f, d.id),
+  ejSug: d => { $('#ejNom').value = d.n; $('#ejNom').focus(); },
+  guardarEj: d => guardarEj(d.f, d.id),
+  borrarEj: d => { if (!confirm('¿Borrar este ejercicio y sus tiempos?')) return; const s = sesion(d.f); s.ejercicios = (s.ejercicios || []).filter(e => e.id !== d.id); guardar(); render(); hojaDia(d.f); },
+  marcarExamen: d => { const s = sesion(d.f); s.examen ||= { res: {} }; if (!infoDia(d.f).entreno) s.estado = 'extra'; guardar(); render(); toast('Día de examen puesto'); hojaDia(d.f); },
+  quitarExamen: d => { if (examenConDatos(d.f) && !confirm('Este examen tiene resultados. ¿Quitarlo y borrarlos?')) return; delete sesion(d.f).examen; guardar(); render(); hojaDia(d.f); },
+  examen: d => hojaExamen(d.f, d.p),
+  guardarExamen: d => guardarExamen(d.f, d.p),
+  resExamen: d => hojaResultados(d.f),
+  programarExamen: () => {
+    const ult = examenes().pop();
+    const base = ult ? addMeses(ult, EXAMEN_CADA_MESES) : addD(hoy(), 1);
+    const f = siguienteEntreno(base < hoy() ? hoy() : base) || base;
+    abrir('Programar examen', ult ? `Último examen: ${fLarga(ult).toLowerCase()}` : 'Primer examen de la temporada', `
+      <div class="card oro small" style="color:#6b5200">Te propongo el primer entreno ${ult ? `a los ${EXAMEN_CADA_MESES} meses del último` : 'que viene'}. Puedes cambiar la fecha.</div>
+      <label class="f"><span>Fecha del examen</span><input type="date" class="in" id="pxF" value="${f}"></label>
+      <button class="btn gold full" data-a="ponerExamen">Poner examen</button>`);
+  },
+  ponerExamen: () => { const f = $('#pxF').value; if (!f) return toast('Elige la fecha'); const s = sesion(f); s.examen ||= { res: {} }; if (!infoDia(f).entreno) s.estado = 'extra'; guardar(); render(); cerrar(); toast('Examen el ' + fLarga(f).toLowerCase()); },
   excel: () => hojaExcel(),
   excelPer: d => hojaExcel(d.p === 'curso' ? 'curso' : Number(d.p)),
   excelCompartir: () => sacarExcel(true),
