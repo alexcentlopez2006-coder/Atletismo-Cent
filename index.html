@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '10';
+const APP_VERSION = '11';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -261,8 +261,8 @@ const TRIMESTRES = [
 
 // Modalidades. tipo 't' = tiempo (menos es mejor), 'd' = distancia/altura (más es mejor).
 const MODALIDADES = [
-  { id: 'vel',  nombre: 'Velocidad',           tipo: 't', pruebas: ['60 m', '80 m', '100 m', '200 m', '400 m'] },
-  { id: 'res',  nombre: 'Resistencia',         tipo: 't', pruebas: ['600 m', '800 m', '1000 m', '1500 m', '3000 m'] },
+  { id: 'vel',  nombre: 'Velocidad',           tipo: 't', pruebas: ['60 m', '80 m', '100 m', '200 m', '400 m'], libre: true },
+  { id: 'res',  nombre: 'Resistencia',         tipo: 't', pruebas: ['300 m', '600 m', '800 m', '900 m', '1000 m', '1500 m', '3000 m'], libre: true },
   { id: 'peso', nombre: 'Lanzamiento de peso', tipo: 'd', pruebas: ['5 kg', '4 kg', '3 kg'] },
   { id: 'long', nombre: 'Salto de longitud',   tipo: 'd', pruebas: ['Longitud'] },
   { id: 'alt',  nombre: 'Salto de altura',     tipo: 'd', pruebas: ['Altura'] },
@@ -318,7 +318,7 @@ let DB = cargar();
 function cargar() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-  d = Object.assign({ alumnos: [], sesiones: {}, marcas: [], comps: [], avisos: [], cfg: {}, borrados: [], borradosN: [], negativos: [] }, d || {});
+  d = Object.assign({ alumnos: [], sesiones: {}, marcas: [], comps: [], avisos: [], cfg: {}, borrados: [], borradosN: [], negativos: [], pruebasExtra: {} }, d || {});
   for (const a of ALUMNOS) if (!d.alumnos.some(x => x.id === a.id) && !d.borrados.includes(a.id)) d.alumnos.push({ ...a });
   for (const c of COMPETICIONES) if (!d.comps.some(x => x.id === c.id) && !d.borrados.includes(c.id)) d.comps.push({ ...c });
   return d;
@@ -344,6 +344,17 @@ const fLarga = s => { const d = pd(s); return `${cap(DSEM[d.getDay()])} ${d.getD
 const fCorta = s => { const d = pd(s); return `${d.getDate()} ${MES[d.getMonth()].slice(0, 3)}`; };
 const iniciales = n => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const mod = id => MODALIDADES.find(m => m.id === id);
+// Pruebas de una modalidad: las de serie + las distancias que añade el entrenador (ordenadas por metros)
+const metros = p => { const m = /^(\d+)\s*m$/.exec(p); return m ? Number(m[1]) : Infinity; };
+const pruebasDe = M => [...new Set([...M.pruebas, ...((DB.pruebasExtra || {})[M.id] || [])])].sort((a, b) => metros(a) === metros(b) ? 0 : metros(a) - metros(b));
+function nuevaDistancia(modId) {
+  const t = prompt('¿Cuántos metros? (ej.: 300)'); if (t == null) return null;
+  const n = Math.round(Number(String(t).replace(/[^\d.,]/g, '').replace(',', '.')));
+  if (!n || n < 10 || n > 50000) { toast('Pon los metros, por ejemplo 300'); return null; }
+  const p = n + ' m', M = mod(modId);
+  if (!pruebasDe(M).includes(p)) { (DB.pruebasExtra[modId] ||= []).push(p); guardar(); toast('Añadida la distancia de ' + p); }
+  return p;
+}
 const alumno = id => DB.alumnos.find(a => a.id === id);
 const nombreA = id => alumno(id)?.nombre || '—';
 const alumnosOrd = () => [...DB.alumnos].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
@@ -500,7 +511,7 @@ function progresos(modFiltro) {
   const out = [];
   for (const a of DB.alumnos) for (const M of MODALIDADES) {
     if (M.equipo || (modFiltro && modFiltro !== M.id)) continue;
-    for (const p of M.pruebas) {
+    for (const p of pruebasDe(M)) {
       const r = resumen(a.id, M.id, p);
       if (!r || r.h.length < 2) continue;
       const ganancia = M.tipo === 't' ? (r.primera.valor - r.ultima.valor) / r.primera.valor : (r.ultima.valor - r.primera.valor) / r.primera.valor;
@@ -674,7 +685,7 @@ function vEntreno() {
   </div>`;
   html += `<h2>Modalidad</h2><div class="mods">${MODALIDADES.map(M => {
     const n = DB.marcas.filter(x => x.mod === M.id).length;
-    return `<button class="mod" data-a="modalidad" data-id="${M.id}"><div class="ic">${IC[M.id]}</div><div><b>${M.nombre}</b><br><span>${n ? n + ' marca' + (n === 1 ? '' : 's') : M.pruebas.join(' · ')}</span></div></button>`;
+    return `<button class="mod" data-a="modalidad" data-id="${M.id}"><div class="ic">${IC[M.id]}</div><div><b>${M.nombre}</b><br><span>${n ? n + ' marca' + (n === 1 ? '' : 's') : pruebasDe(M).slice(0, 5).join(' · ')}</span></div></button>`;
   }).join('')}</div>`;
   return html;
 }
@@ -708,7 +719,7 @@ function vProgresos() {
   const tops = [];
   for (const M of MODALIDADES) {
     if (UI.progMod && UI.progMod !== M.id) continue;
-    for (const p of M.pruebas) {
+    for (const p of pruebasDe(M)) {
       if (M.equipo) {
         const ms = DB.marcas.filter(x => x.mod === M.id && x.prueba === p);
         if (!ms.length) continue;
@@ -911,9 +922,11 @@ function hojaResultados(f) {
 /* ---------- Modalidad ---------- */
 function hojaModalidad(id) {
   const M = mod(id);
-  if (UI.mod !== id) { UI.mod = id; UI.prueba = M.pruebas[0]; }
+  if (UI.mod !== id || !pruebasDe(M).includes(UI.prueba)) { UI.mod = id; UI.prueba = pruebasDe(M)[0]; }
   const p = UI.prueba;
-  let b = `<div class="chips">${M.pruebas.map(x => `<button class="chip ${x === p ? 'on' : ''}" data-a="prueba" data-p="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+  const extra = ((DB.pruebasExtra || {})[id] || []).includes(p) && !DB.marcas.some(m => m.mod === id && m.prueba === p);
+  let b = `<div class="chips">${pruebasDe(M).map(x => `<button class="chip ${x === p ? 'on' : ''}" data-a="prueba" data-p="${esc(x)}">${esc(x)}</button>`).join('')}${M.libre ? `<button class="chip" style="border-style:dashed;color:var(--tartan)" data-a="otraDist" data-mod="${id}">+ Otra distancia</button>` : ''}</div>
+    ${extra ? `<div style="text-align:right;margin:-4px 0 8px"><button class="lnk small" style="color:var(--mut);font-weight:700" data-a="quitarDist" data-mod="${id}" data-p="${esc(p)}">Quitar la distancia ${esc(p)}</button></div>` : ''}
     <button class="btn pri full" data-a="apuntarMarcas" data-f="${hoy()}" data-mod="${id}">${IC.plus} Apuntar marcas</button>`;
   if (M.equipo) {
     const ms = DB.marcas.filter(m => m.mod === id && m.prueba === p).sort((a, b) => b.fecha.localeCompare(a.fecha));
@@ -937,10 +950,10 @@ function hojaModalidad(id) {
 /* ---------- Apuntar marcas ---------- */
 function hojaApuntar(f, modId) {
   const M = mod(modId || UI.mod || 'vel');
-  const p = M.pruebas.includes(UI.prueba) ? UI.prueba : M.pruebas[0];
+  const p = pruebasDe(M).includes(UI.prueba) ? UI.prueba : pruebasDe(M)[0];
   const ej = M.tipo === 't' ? (M.id === 'res' ? '2:35,4' : '8,45') : '4,85';
   let b = `<label class="f"><span>Modalidad</span><select class="in" id="amMod">${MODALIDADES.map(x => `<option value="${x.id}" ${x.id === M.id ? 'selected' : ''}>${x.nombre}</option>`).join('')}</select></label>
-    <div class="row"><label class="f sp"><span>Prueba</span><select class="in" id="amPrueba">${M.pruebas.map(x => `<option ${x === p ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></label>
+    <div class="row"><label class="f sp"><span>Prueba</span><select class="in" id="amPrueba">${pruebasDe(M).map(x => `<option ${x === p ? 'selected' : ''}>${esc(x)}</option>`).join('')}${M.libre ? '<option value="__otra">+ Otra distancia…</option>' : ''}</select></label>
     <label class="f sp"><span>Fecha</span><input type="date" class="in" id="amFecha" value="${f}"></label></div>`;
   if (!DB.alumnos.length) b += `<div class="card empty">Primero añade alumnos en la pestaña Alumnos.</div>`;
   else if (M.equipo) {
@@ -955,8 +968,12 @@ function hojaApuntar(f, modId) {
   }
   b += `<button class="btn pri full" data-a="guardarMarcas" data-mod="${M.id}">Guardar marcas</button>`;
   abrir('Apuntar marcas', M.nombre, b);
-  $('#amMod').onchange = e => { UI.mod = e.target.value; UI.prueba = mod(e.target.value).pruebas[0]; hojaApuntar($('#amFecha').value || f, e.target.value); };
-  $('#amPrueba').onchange = e => { UI.prueba = e.target.value; hojaApuntar($('#amFecha').value || f, M.id); };
+  $('#amMod').onchange = e => { UI.mod = e.target.value; UI.prueba = pruebasDe(mod(e.target.value))[0]; hojaApuntar($('#amFecha').value || f, e.target.value); };
+  $('#amPrueba').onchange = e => {
+    if (e.target.value === '__otra') { const n = nuevaDistancia(M.id); if (n) UI.prueba = n; }
+    else UI.prueba = e.target.value;
+    hojaApuntar($('#amFecha').value || f, M.id);
+  };
 }
 function guardarMarcas(modId) {
   const M = mod(modId), f = $('#amFecha').value, p = $('#amPrueba').value;
@@ -1007,7 +1024,7 @@ function hojaFicha(aid) {
   if (as.faltas.length) b += `<div class="mut small" style="margin-top:8px">Faltas: ${as.faltas.slice(0, 8).map(fCorta).join(', ')}${as.faltas.length > 8 ? '…' : ''}</div>`;
   b += `<h2>Progreso</h2>`;
   const filas = [];
-  for (const M of MODALIDADES) { if (M.equipo) continue; for (const p of M.pruebas) { const r = resumen(aid, M.id, p); if (r) filas.push({ M, p, r }); } }
+  for (const M of MODALIDADES) { if (M.equipo) continue; for (const p of pruebasDe(M)) { const r = resumen(aid, M.id, p); if (r) filas.push({ M, p, r }); } }
   b += filas.length ? filas.map(({ M, p, r }) => {
     const dl = r.h.length > 1 ? delta(M.tipo, r.primera.valor, r.ultima.valor) : null;
     return `<button class="card" style="display:block;width:100%;text-align:left" data-a="historial" data-id="${aid}" data-mod="${M.id}" data-p="${esc(p)}">
@@ -1289,6 +1306,8 @@ const ACT = {
   pasarLista: d => irALista(d.f),
   modalidad: d => hojaModalidad(d.id),
   prueba: d => { UI.prueba = d.p; hojaModalidad(UI.mod); },
+  otraDist: d => { const n = nuevaDistancia(d.mod); if (n) { UI.mod = d.mod; UI.prueba = n; render(); hojaModalidad(d.mod); } },
+  quitarDist: d => { DB.pruebasExtra[d.mod] = (DB.pruebasExtra[d.mod] || []).filter(x => x !== d.p); guardar(); UI.prueba = null; render(); hojaModalidad(d.mod); },
   apuntarMarcas: d => hojaApuntar(d.f || hoy(), d.mod),
   guardarMarcas: d => guardarMarcas(d.mod),
   historial: d => hojaHistorial(d.id, d.mod, d.p),
