@@ -215,7 +215,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '2';
+const APP_VERSION = '3';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -244,7 +244,7 @@ const NO_LECTIVOS = [
 const MODALIDADES = [
   { id: 'vel',  nombre: 'Velocidad',           tipo: 't', pruebas: ['60 m', '80 m', '100 m', '200 m', '400 m'] },
   { id: 'res',  nombre: 'Resistencia',         tipo: 't', pruebas: ['600 m', '800 m', '1000 m', '1500 m', '3000 m'] },
-  { id: 'peso', nombre: 'Lanzamiento de peso', tipo: 'd', pruebas: ['3 kg', '4 kg', '5 kg'] },
+  { id: 'peso', nombre: 'Lanzamiento de peso', tipo: 'd', pruebas: ['5 kg', '4 kg', '3 kg'] },
   { id: 'long', nombre: 'Salto de longitud',   tipo: 'd', pruebas: ['Longitud'] },
   { id: 'alt',  nombre: 'Salto de altura',     tipo: 'd', pruebas: ['Altura'] },
   { id: 'rel',  nombre: 'Relevos',             tipo: 't', pruebas: ['4×100', '4×400'], equipo: true },
@@ -315,7 +315,12 @@ const alumnosOrd = () => [...DB.alumnos].sort((a, b) => a.nombre.localeCompare(b
 // Solo cuentan las competiciones en las que hay algún alumno nuestro inscrito
 const inscritos = c => (c.inscritos || []).filter(id => alumno(id));
 const compsNuestras = () => DB.comps.filter(c => inscritos(c).length > 0);
-const nombreCorto = id => { const p = nombreA(id).split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
+const corto1 = n => { const p = n.split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
+const nombreCorto = id => {
+  const n = nombreA(id), c = corto1(n), p = n.split(/\s+/);
+  // Si otro alumno se queda igual (Carlos A. / Carlos A.), se pone el primer apellido entero
+  return DB.alumnos.some(a => a.id !== id && corto1(a.nombre) === c) && p.length > 1 ? `${p[0]} ${p[1]}` : c;
+};
 
 function fmt(v, tipo) {
   if (v == null || isNaN(v)) return '—';
