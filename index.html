@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '16';
+const APP_VERSION = '17';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -1641,6 +1641,7 @@ function importarMarcas() {
       if (!M || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !(valor > 0)) continue;
       if (!a) { nadie.push(nombre); continue; }
       if (DB.marcas.some(x => x.fecha === fecha && x.mod === modId && x.prueba === prueba && x.alumno === a.id && Math.abs(x.valor - valor) < 0.001)) { rep++; continue; }
+      if ((DB.marcasQuitadas || []).includes([fecha, modId, prueba, a.id, valor].join('|'))) { rep++; continue; }   // quitada a propósito: no vuelve
       if (!pruebasDe(M).includes(prueba)) (DB.pruebasExtra[modId] ||= []).push(prueba);
       if (!infoDia(fecha).entreno) sesion(fecha).estado = 'extra';
       DB.marcas.push({ id: uid() + n, t: Date.now() + n, fecha, mod: modId, prueba, alumno: a.id, valor }); n++;
@@ -1723,7 +1724,28 @@ function importarDia() {
     }, 300);
   } catch (e) { setTimeout(() => toast('El enlace del día no es válido'), 300); }
 }
+// Enlace para quitar marcas: ...#quitar=<base64url de JSON [[fecha, modalidad, prueba, nombre, valor], ...]>
+function quitarMarcas() {
+  const m = location.hash.match(/^#quitar=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const lista = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    let n = 0; DB.marcasQuitadas ||= [];
+    for (const [fecha, modId, prueba, nombre, valor] of lista) {
+      const a = buscarAlumno(String(nombre || '')); if (!a) continue;
+      const antes = DB.marcas.length;
+      DB.marcas = DB.marcas.filter(x => !(x.fecha === fecha && x.mod === modId && x.prueba === prueba && x.alumno === a.id && Math.abs(x.valor - valor) < 0.001));
+      n += antes - DB.marcas.length;
+      const k = [fecha, modId, prueba, a.id, valor].join('|'); if (!DB.marcasQuitadas.includes(k)) DB.marcasQuitadas.push(k);
+    }
+    guardar(); TAB = 'progresos';
+    setTimeout(() => toast(n ? `${n} marca${n === 1 ? '' : 's'} quitada${n === 1 ? '' : 's'}` : 'Esas marcas ya no estaban'), 300);
+  } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
+}
 importarDesdeEnlace();
+quitarMarcas();
 importarMarcas();
 importarEntreno();
 importarDia();
