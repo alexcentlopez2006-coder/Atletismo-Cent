@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '12';
+const APP_VERSION = '13';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -1471,8 +1471,39 @@ function importarMarcas() {
     }, 300);
   } catch (e) { setTimeout(() => toast('El enlace de marcas no es válido'), 300); }
 }
+// Enlace para cargar un día: ...#dia=<base64url de JSON {f, vienen:[nombres], faltan:[nombres], ej:[[nombre, detalle]]}>
+function importarDia() {
+  const m = location.hash.match(/^#dia=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(d.f)) throw 0;
+    const s = sesion(d.f), nadie = []; let na = 0, ne = 0;
+    if (!infoDia(d.f).entreno) s.estado = 'extra';
+    s.asist ||= {};
+    for (const [lista, v] of [[d.vienen || [], true], [d.faltan || [], false]]) for (const nombre of lista) {
+      const a = buscarAlumno(String(nombre || ''));
+      if (!a) { nadie.push(nombre); continue; }
+      if (s.asist[a.id] !== v) { s.asist[a.id] = v; na++; }
+    }
+    s.ejercicios ||= [];
+    for (const [nombre, detalle] of d.ej || []) {
+      if (!nombre || s.ejercicios.some(e => e.nombre.toLowerCase() === String(nombre).toLowerCase())) continue;
+      s.ejercicios.push({ id: uid() + ne, nombre: String(nombre), detalle: String(detalle || ''), tipo: '', res: {} }); ne++;
+    }
+    guardar(); TAB = 'entreno';
+    setTimeout(() => {
+      hojaDia(d.f);
+      toast(na || ne ? `Día ${d.f.split('-').reverse().slice(0, 2).join('/')}: asistencia y ${ne} ejercicio${ne === 1 ? '' : 's'}` : 'Ese día ya estaba apuntado');
+      if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + [...new Set(nadie)].join(', ')), 500);
+    }, 300);
+  } catch (e) { setTimeout(() => toast('El enlace del día no es válido'), 300); }
+}
 importarDesdeEnlace();
 importarMarcas();
+importarDia();
 render();
 checkUpdate();
 </script>
