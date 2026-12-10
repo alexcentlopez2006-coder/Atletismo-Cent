@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '11';
+const APP_VERSION = '12';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -1440,7 +1440,39 @@ function importarDesdeEnlace() {
     setTimeout(() => toast(n ? n + ' alumnos añadidos' : 'Los alumnos ya estaban'), 300);
   } catch (e) { setTimeout(() => toast('El enlace de alumnos no es válido'), 300); }
 }
+// Enlace para cargar marcas: ...#marcas=<base64url de JSON [[fecha, modalidad, prueba, nombre, valor], ...]>
+function buscarAlumno(nombre) {
+  const n = nombre.trim().toLowerCase(), todos = DB.alumnos;
+  return todos.find(a => a.nombre.toLowerCase() === n)
+    || (c => c.length === 1 ? c[0] : null)(todos.filter(a => a.nombre.toLowerCase().startsWith(n + ' ')))
+    || (c => c.length === 1 ? c[0] : null)(todos.filter(a => a.nombre.toLowerCase().includes(n)));
+}
+function importarMarcas() {
+  const m = location.hash.match(/^#marcas=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const lista = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    let n = 0, rep = 0; const nadie = [];
+    for (const [fecha, modId, prueba, nombre, valor] of lista) {
+      const M = mod(modId), a = buscarAlumno(String(nombre || ''));
+      if (!M || !/^\d{4}-\d{2}-\d{2}$/.test(fecha) || !(valor > 0)) continue;
+      if (!a) { nadie.push(nombre); continue; }
+      if (DB.marcas.some(x => x.fecha === fecha && x.mod === modId && x.prueba === prueba && x.alumno === a.id && Math.abs(x.valor - valor) < 0.001)) { rep++; continue; }
+      if (!pruebasDe(M).includes(prueba)) (DB.pruebasExtra[modId] ||= []).push(prueba);
+      if (!infoDia(fecha).entreno) sesion(fecha).estado = 'extra';
+      DB.marcas.push({ id: uid() + n, t: Date.now() + n, fecha, mod: modId, prueba, alumno: a.id, valor }); n++;
+    }
+    guardar(); TAB = 'progresos';
+    setTimeout(() => {
+      toast(n ? `${n} marca${n === 1 ? '' : 's'} añadida${n === 1 ? '' : 's'}` : rep ? 'Esas marcas ya estaban' : 'No se ha añadido nada');
+      if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + [...new Set(nadie)].join(', ')), 500);
+    }, 300);
+  } catch (e) { setTimeout(() => toast('El enlace de marcas no es válido'), 300); }
+}
 importarDesdeEnlace();
+importarMarcas();
 render();
 checkUpdate();
 </script>
