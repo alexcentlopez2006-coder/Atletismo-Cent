@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '9';
+const APP_VERSION = '10';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -279,6 +279,8 @@ const EXAMEN = [
   { id: 'vell', nombre: 'Velocidad lanzada', corto: 'V. lanz.', tipo: 't', ayuda: 'Segundos (ej.: 3,40)' },
 ];
 const EXAMEN_CADA_MESES = 2;
+// Negativos por mal comportamiento: cada uno resta estos puntos en la liga
+const PUNTOS_NEGATIVO = 10;
 // Ejercicios típicos para elegir rápido al apuntar un entreno
 const EJ_RAPIDOS = ['Calentamiento', 'Carrera continua', 'Series', 'Fartlek', 'Cuestas', 'Técnica de carrera', 'Salidas', 'Multisaltos', 'Fuerza', 'Técnica de peso', 'Técnica de longitud', 'Técnica de altura', 'Relevos', 'Estiramientos'];
 
@@ -316,7 +318,7 @@ let DB = cargar();
 function cargar() {
   let d = null;
   try { d = JSON.parse(localStorage.getItem(KEY)); } catch (e) {}
-  d = Object.assign({ alumnos: [], sesiones: {}, marcas: [], comps: [], avisos: [], cfg: {}, borrados: [] }, d || {});
+  d = Object.assign({ alumnos: [], sesiones: {}, marcas: [], comps: [], avisos: [], cfg: {}, borrados: [], borradosN: [], negativos: [] }, d || {});
   for (const a of ALUMNOS) if (!d.alumnos.some(x => x.id === a.id) && !d.borrados.includes(a.id)) d.alumnos.push({ ...a });
   for (const c of COMPETICIONES) if (!d.comps.some(x => x.id === c.id) && !d.borrados.includes(c.id)) d.comps.push({ ...c });
   return d;
@@ -428,9 +430,21 @@ function liga() {
   const tabla = {};
   for (const f of examenes()) {
     const pe = puntosExamen(f);
-    for (const id in pe) { const t = (tabla[id] ||= { id, total: 0, n: 0 }); t.total = Math.round((t.total + pe[id].total) * 10) / 10; t.n++; }
+    for (const id in pe) { const t = (tabla[id] ||= { id, total: 0, n: 0, neg: 0 }); t.total = Math.round((t.total + pe[id].total) * 10) / 10; t.n++; }
+  }
+  for (const n of DB.negativos) {
+    if (!alumno(n.aid)) continue;
+    const t = (tabla[n.aid] ||= { id: n.aid, total: 0, n: 0, neg: 0 }); t.neg++; t.total -= PUNTOS_NEGATIVO;
   }
   return Object.values(tabla).sort((a, b) => b.total - a.total);
+}
+const negativosDe = aid => DB.negativos.filter(n => n.aid === aid).sort((a, b) => b.fecha.localeCompare(a.fecha));
+function hojaNegativo(aid, f) {
+  abrir('Poner negativo', `Resta ${PUNTOS_NEGATIVO} puntos en la liga`, `
+    <label class="f"><span>Alumno</span><select class="in" id="ngA"><option value="">Elige…</option>${alumnosOrd().map(a => `<option value="${a.id}" ${a.id === aid ? 'selected' : ''}>${esc(a.nombre)}</option>`).join('')}</select></label>
+    <label class="f"><span>Fecha</span><input type="date" class="in" id="ngF" value="${f || hoy()}"></label>
+    <label class="f"><span>Qué ha pasado</span><textarea class="in" id="ngM" placeholder="Ej.: Le ha hecho una jugarreta a un compañero"></textarea></label>
+    <button class="btn danger full" style="background:var(--red);color:#fff;border-color:var(--red)" data-a="guardarNeg">Poner negativo (−${PUNTOS_NEGATIVO} puntos)</button>`);
 }
 function examenAnterior(f, aid, pid) {
   const prev = examenes().filter(x => x < f).reverse();
@@ -672,8 +686,9 @@ function vProgresos() {
   const tabla = liga(), exs = examenes().filter(examenConDatos);
   if (!UI.progMod) {
     html += `<h2>Liga de exámenes</h2>`;
-    html += tabla.length ? `<div class="card oro" style="padding:10px 14px"><table class="tbl"><tr><th>Alumno</th><th>Exámenes</th><th>Puntos</th></tr>
-      ${tabla.map((t, i) => `<tr><td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1 + '.'} ${esc(nombreA(t.id))}</td><td>${t.n}</td><td><b>${Math.round(t.total)}</b></td></tr>`).join('')}</table></div>
+    html += tabla.length ? `<div class="card oro" style="padding:10px 14px"><table class="tbl"><tr><th>Alumno</th><th>Exámenes</th><th>Negativos</th><th>Puntos</th></tr>
+      ${tabla.map((t, i) => `<tr><td>${i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1 + '.'} ${esc(nombreA(t.id))}</td><td>${t.n}</td><td style="${t.neg ? 'color:var(--red);font-weight:800' : ''}">${t.neg ? '−' + t.neg : '—'}</td><td><b>${Math.round(t.total)}</b></td></tr>`).join('')}</table>
+      <div class="small" style="color:#6b5200;margin-top:8px">Cada negativo resta ${PUNTOS_NEGATIVO} puntos.</div></div>
       <div class="list">${exs.map(f => `<button class="li" data-a="resExamen" data-f="${f}"><div class="datebox"><b>${pd(f).getDate()}</b><span>${MES[pd(f).getMonth()].slice(0, 3)}</span></div><div class="main"><b>Examen del ${fCorta(f)} ${pd(f).getFullYear()}</b><span>Ver resultados y puntos</span></div>${IC.chev}</button>`).join('')}</div>`
       : `<div class="card oro small" style="color:#6b5200">Cuando apuntes los resultados de un día de examen, aquí saldrá la clasificación con los puntos de cada uno.</div>`;
   }
@@ -729,7 +744,8 @@ function vAlumnos() {
       <div class="sp" style="text-align:center"><b class="ttl" style="font-size:18px">${fLarga(f)}</b><div class="small ${x.entreno ? 'mut' : ''}" style="${x.entreno ? '' : 'color:var(--tartan)'}">${x.entreno ? (f === h ? 'Entreno de hoy' : 'Entreno') : 'Este día no hay entreno' + (x.motivo ? ' · ' + esc(x.motivo) : '')}</div></div>
       <button class="icon-btn" data-a="listaDia" data-d="1" aria-label="Entreno siguiente">${IC.right}</button></div>
       <div class="stat3" style="margin-top:12px"><div class="stat"><b style="color:var(--green)">${vinieron}</b><span>Han venido</span></div><div class="stat"><b style="color:var(--red)">${faltaron}</b><span>Han faltado</span></div><div class="stat"><b>${DB.alumnos.length - vinieron - faltaron}</b><span>Sin marcar</span></div></div>
-      <div class="btns"><button class="btn" data-a="todosVinieron">${IC.ok} Han venido todos</button><button class="btn" data-a="excel">${IC.xls} Excel</button></div></div>`;
+      <div class="btns"><button class="btn" data-a="todosVinieron">${IC.ok} Han venido todos</button><button class="btn" data-a="excel">${IC.xls} Excel</button></div>
+      <button class="btn full" style="margin-top:8px;color:var(--red)" data-a="negativo" data-f="${f}">Poner un negativo</button></div>`;
     html += `<div class="list">${alumnosOrd().map(a => `<div class="li">
       <div class="av">${esc(iniciales(a.nombre))}</div>
       <div class="main"><b>${esc(a.nombre)}</b><span>${as[a.id] === true ? 'Ha venido' : as[a.id] === false ? 'Ha faltado' : 'Sin marcar'}</span></div>
@@ -742,6 +758,7 @@ function vAlumnos() {
     return `<button class="li" data-a="ficha" data-id="${a.id}">
       <div class="av">${esc(iniciales(a.nombre))}</div>
       <div class="main"><b>${esc(a.nombre)}</b><span>${[a.cat, as.pct != null ? `Asistencia ${as.pct}%` : '', n ? `${n} marca${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}</span>
+      ${negativosDe(a.id).length ? `<span style="color:var(--red);font-weight:700">${negativosDe(a.id).length} negativo${negativosDe(a.id).length === 1 ? '' : 's'}</span>` : ''}
       ${as.pct != null ? `<div class="bar"><i style="width:${as.pct}%;${as.pct < 60 ? 'background:var(--red)' : as.pct < 80 ? 'background:var(--gold)' : ''}"></i></div>` : ''}</div>${IC.chev}</button>`;
   }).join('')}</div>
   <div class="btns"><button class="btn" data-a="editAlumno">${IC.plus} Añadir alumno</button><button class="btn" data-a="pegarLista">Pegar lista</button></div>
@@ -788,6 +805,8 @@ function hojaDia(f) {
     b += `<h2>Ejercicios <button class="lnk" data-a="ejercicio" data-f="${f}">+ Añadir</button></h2>`;
     b += x.ejercicios.length ? `<div class="list">${x.ejercicios.map(e => { const n = Object.keys(e.res || {}).length; return `<button class="li" data-a="ejercicio" data-f="${f}" data-id="${e.id}"><div class="main"><b>${esc(e.nombre)}</b><span>${[e.detalle, e.tipo ? (n ? `${n} con ${e.tipo === 't' ? 'tiempos' : 'marcas'}` : `Sin ${e.tipo === 't' ? 'tiempos' : 'marcas'} todavía`) : ''].filter(Boolean).map(esc).join(' · ')}</span></div>${IC.chev}</button>`; }).join('')}</div>`
       : `<div class="card empty" style="padding:12px">Apunta los ejercicios que habéis hecho y, si quieres, los tiempos de cada uno.</div>`;
+    const negDia = DB.negativos.filter(n => n.fecha === f && alumno(n.aid));
+    if (negDia.length) b += `<div class="card" style="border-color:rgba(212,32,42,.35)"><div class="kicker">Negativos de este día</div>${negDia.map(n => `<div class="small" style="margin-top:6px"><b>${esc(nombreA(n.aid))}</b> · ${esc(n.motivo || 'Sin motivo')}</div>`).join('')}</div>`;
     b += `<label class="f"><span>Qué toca (plan)</span><textarea class="in" id="dPlan" placeholder="Ej.: Calentamiento 15' · 6×60 m rec. 2' · técnica de salida · estiramientos">${esc(x.s.plan || '')}</textarea></label>
       <label class="f"><span>Qué hemos hecho / notas</span><textarea class="in" id="dHecho" placeholder="Cómo ha ido, cambios, quién ha destacado…">${esc(x.s.hecho || '')}</textarea></label>
       <div class="btns" style="margin-top:0"><button class="btn pri" data-a="guardarDia" data-f="${f}">Guardar</button></div>
@@ -997,6 +1016,10 @@ function hojaFicha(aid) {
         : `<div class="prog"><span class="mut">Marca</span><b>${fmt(r.ultima.valor, M.tipo)}</b><span class="mut">· ${fCorta(r.ultima.fecha)}</span></div>`}
       <div class="mut small" style="margin-top:4px">Mejor marca ${fmt(r.best.valor, M.tipo)} · ${r.h.length} marca${r.h.length === 1 ? '' : 's'}</div></button>`;
   }).join('') : `<div class="card empty">Sin marcas todavía.</div>`;
+  const negs = negativosDe(aid);
+  b += `<h2>Negativos <button class="lnk" data-a="negativo" data-id="${aid}">+ Poner negativo</button></h2>`;
+  b += negs.length ? `<div class="list">${negs.map(n => `<div class="li"><div class="av" style="background:var(--red-soft);color:var(--red)">−${PUNTOS_NEGATIVO}</div><div class="main"><b style="white-space:normal">${esc(n.motivo || 'Sin motivo')}</b><span>${fLarga(n.fecha)}</span></div><button class="icon-btn" data-a="borrarNeg" data-id="${n.id}" data-al="${aid}" aria-label="Quitar">${IC.trash}</button></div>`).join('')}</div>`
+    : `<div class="card empty" style="padding:12px">Ningún negativo. ¡Bien!</div>`;
   const susEx = examenes().filter(f => EXAMEN.some(P => DB.sesiones[f].examen.res?.[P.id]?.[aid]));
   if (susEx.length) b += `<h2>Exámenes</h2><div class="card" style="padding:10px 14px"><table class="tbl"><tr><th>Prueba</th>${susEx.map(f => `<th>${fCorta(f)}</th>`).join('')}</tr>
     ${EXAMEN.map(P => `<tr><td>${esc(P.nombre)}</td>${susEx.map(f => { const v = DB.sesiones[f].examen.res?.[P.id]?.[aid]; return `<td>${v ? fmt(v, P.tipo) : '—'}</td>`; }).join('')}</tr>`).join('')}
@@ -1280,6 +1303,13 @@ const ACT = {
   asis: d => { const s = sesion(UI.listaFecha); s.asist ||= {}; const v = d.v === '1'; if (s.asist[d.id] === v) delete s.asist[d.id]; else s.asist[d.id] = v; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); },
   todosVinieron: () => { const s = sesion(UI.listaFecha); s.asist ||= {}; for (const a of DB.alumnos) if (!(a.id in s.asist)) s.asist[a.id] = true; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); toast('Marcados los que faltaban'); },
   ficha: d => hojaFicha(d.id),
+  negativo: d => hojaNegativo(d.id, d.f),
+  guardarNeg: () => {
+    const aid = $('#ngA').value, f = $('#ngF').value; if (!aid) return toast('Elige el alumno'); if (!f) return toast('Pon la fecha');
+    DB.negativos.push({ id: uid(), aid, fecha: f, motivo: $('#ngM').value.trim() }); guardar(); render();
+    toast(`Negativo para ${nombreCorto(aid)} (−${PUNTOS_NEGATIVO})`); hojaFicha(aid);
+  },
+  borrarNeg: d => { if (!confirm('¿Quitar este negativo?')) return; DB.negativos = DB.negativos.filter(n => n.id !== d.id); guardar(); render(); hojaFicha(d.al); },
   ejercicio: d => hojaEjercicio(d.f, d.id),
   ejSug: d => { $('#ejNom').value = d.n; $('#ejNom').focus(); },
   guardarEj: d => guardarEj(d.f, d.id),
@@ -1312,7 +1342,8 @@ const ACT = {
   },
   borrarAlumno: d => {
     const a = alumno(d.id); if (!confirm(`¿Borrar a ${a.nombre}? Se borran también sus marcas.`)) return;
-    DB.alumnos = DB.alumnos.filter(x => x.id !== d.id); DB.borrados.push(d.id);
+    DB.alumnos = DB.alumnos.filter(x => x.id !== d.id); DB.borrados.push(d.id); DB.borradosN.push(a.nombre.toLowerCase());
+    DB.negativos = DB.negativos.filter(n => n.aid !== d.id);
     DB.marcas = DB.marcas.filter(m => m.alumno !== d.id);
     for (const f in DB.sesiones) if (DB.sesiones[f].asist) delete DB.sesiones[f].asist[d.id];
     guardar(); cerrar(true); render(); toast('Alumno borrado');
@@ -1383,6 +1414,7 @@ function importarDesdeEnlace() {
     for (const [nombre] of lista) {
       if (typeof nombre !== 'string' || !nombre.trim()) continue;
       if (DB.alumnos.some(a => a.nombre.toLowerCase() === nombre.trim().toLowerCase())) continue;
+      if (DB.borradosN.includes(nombre.trim().toLowerCase())) continue;   // alguien borrado a propósito no vuelve
       DB.alumnos.push({ id: uid() + n, nombre: nombre.trim(), cat: 'Sub-18', notas: '' }); n++;
     }
     guardar(); TAB = 'alumnos';
