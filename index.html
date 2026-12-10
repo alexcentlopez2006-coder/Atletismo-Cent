@@ -215,7 +215,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '5';
+const APP_VERSION = '6';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -994,6 +994,27 @@ async function checkUpdate() {
 let ultimoDia = hoy();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (hoy() !== ultimoDia) { ultimoDia = hoy(); UI.listaFecha = null; } if (!$('.sheet')) render(); } });
 
+// Enlace para cargar alumnos: ...#alumnos=<base64url de JSON [[nombre, ropa], ...]>
+// (los nombres van solo en el enlace, no en el código)
+function importarDesdeEnlace() {
+  const m = location.hash.match(/^#alumnos=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const bytes = Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0));
+    const lista = JSON.parse(new TextDecoder().decode(bytes));
+    let n = 0;
+    for (const [nombre, ropa] of lista) {
+      if (typeof nombre !== 'string' || !nombre.trim()) continue;
+      if (DB.alumnos.some(a => a.nombre.toLowerCase() === nombre.trim().toLowerCase())) continue;
+      DB.alumnos.push({ id: uid() + n, nombre: nombre.trim(), cat: 'Sub-18', notas: '', ropa: !!ropa }); n++;
+    }
+    guardar(); TAB = 'alumnos';
+    setTimeout(() => toast(n ? n + ' alumnos añadidos' : 'Los alumnos ya estaban'), 300);
+  } catch (e) { setTimeout(() => toast('El enlace de alumnos no es válido'), 300); }
+}
+importarDesdeEnlace();
 render();
 checkUpdate();
 </script>
