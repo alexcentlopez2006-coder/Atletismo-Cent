@@ -215,7 +215,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '6';
+const APP_VERSION = '7';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -316,7 +316,6 @@ const alumnosOrd = () => [...DB.alumnos].sort((a, b) => a.nombre.localeCompare(b
 const inscritos = c => (c.inscritos || []).filter(id => alumno(id));
 const compsNuestras = () => DB.comps.filter(c => inscritos(c).length > 0);
 const corto1 = n => { const p = n.split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
-const DATOS = [['ropa', 'Ropa']];
 const nombreCorto = id => {
   const n = nombreA(id), c = corto1(n), p = n.split(/\s+/);
   // Si otro alumno se queda igual (Carlos A. / Carlos A.), se pone el primer apellido entero
@@ -646,18 +645,12 @@ function vAlumnos() {
       <div class="att"><button class="si ${as[a.id] === true ? 'on' : ''}" data-a="asis" data-id="${a.id}" data-v="1" aria-label="Ha venido">${IC.ok}</button><button class="no ${as[a.id] === false ? 'on' : ''}" data-a="asis" data-id="${a.id}" data-v="0" aria-label="Ha faltado">${IC.x}</button></div></div>`).join('')}</div>`;
     return html;
   }
-  const sinRopa = DB.alumnos.filter(a => !a.ropa).length;
-  html += `<div class="stat3" style="grid-template-columns:repeat(2,1fr);margin-bottom:12px">
-    <div class="stat" style="background:#fff;border:1px solid var(--line)"><b>${DB.alumnos.length}</b><span>Alumnos</span></div>
-    <div class="stat" style="background:#fff;border:1px solid var(--line)"><b style="${sinRopa ? 'color:var(--red)' : 'color:var(--green)'}">${sinRopa}</b><span>Sin ropa</span></div></div>`;
   html += `<div class="list">${alumnosOrd().map(a => {
     const as = asistencia(a.id);
-    const falta = DATOS.filter(([k]) => !a[k]).map(([, t]) => t.toLowerCase());
     const n = DB.marcas.filter(m => m.alumno === a.id).length;
     return `<button class="li" data-a="ficha" data-id="${a.id}">
       <div class="av">${esc(iniciales(a.nombre))}</div>
       <div class="main"><b>${esc(a.nombre)}</b><span>${[a.cat, as.pct != null ? `Asistencia ${as.pct}%` : '', n ? `${n} marca${n === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ')}</span>
-      ${falta.length ? `<span style="color:var(--red);font-weight:700">Falta ${falta.join(' y ')}</span>` : ''}
       ${as.pct != null ? `<div class="bar"><i style="width:${as.pct}%;${as.pct < 60 ? 'background:var(--red)' : as.pct < 80 ? 'background:var(--gold)' : ''}"></i></div>` : ''}</div>${IC.chev}</button>`;
   }).join('')}</div>
   <div class="btns"><button class="btn" data-a="editAlumno">${IC.plus} Añadir alumno</button><button class="btn" data-a="pegarLista">Pegar lista</button></div>`;
@@ -808,7 +801,6 @@ function hojaFicha(aid) {
   const a = alumno(aid); if (!a) return;
   const as = asistencia(aid);
   let b = `<div class="stat3"><div class="stat"><b>${as.pct != null ? as.pct + '%' : '—'}</b><span>Asistencia</span></div><div class="stat"><b>${as.vino}</b><span>Ha venido</span></div><div class="stat"><b style="${as.faltas.length ? 'color:var(--red)' : ''}">${as.faltas.length}</b><span>Faltas</span></div></div>`;
-  b += `<div class="list" style="margin-top:12px">${DATOS.map(([k, t]) => `<button class="chk ${a[k] ? 'on' : ''}" data-a="toggleDato" data-id="${aid}" data-k="${k}"><span class="box">${IC.ok}</span><span class="sp">${t}</span><span class="pill ${a[k] ? 'g' : 'r'}">${a[k] ? 'Hecho' : 'Falta'}</span></button>`).join('')}</div>`;
   if (as.faltas.length) b += `<div class="mut small" style="margin-top:8px">Faltas: ${as.faltas.slice(0, 8).map(fCorta).join(', ')}${as.faltas.length > 8 ? '…' : ''}</div>`;
   b += `<h2>Progreso</h2>`;
   const filas = [];
@@ -924,10 +916,6 @@ const ACT = {
   asis: d => { const s = sesion(UI.listaFecha); s.asist ||= {}; const v = d.v === '1'; if (s.asist[d.id] === v) delete s.asist[d.id]; else s.asist[d.id] = v; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); },
   todosVinieron: () => { const s = sesion(UI.listaFecha); s.asist ||= {}; for (const a of DB.alumnos) if (!(a.id in s.asist)) s.asist[a.id] = true; if (!infoDia(UI.listaFecha).entreno) s.estado = 'extra'; guardar(); render(); toast('Marcados los que faltaban'); },
   ficha: d => hojaFicha(d.id),
-  toggleDato: (d, el) => {
-    const a = alumno(d.id); a[d.k] = !a[d.k]; guardar(); render();
-    el.classList.toggle('on', a[d.k]); const p = el.querySelector('.pill'); p.className = 'pill ' + (a[d.k] ? 'g' : 'r'); p.textContent = a[d.k] ? 'Hecho' : 'Falta';
-  },
   editAlumno: d => hojaEditAlumno(d.id),
   guardarAlumno: d => {
     const nombre = $('#eaNom').value.trim().replace(/\s+/g, ' '); if (!nombre) return toast('Pon el nombre');
@@ -994,7 +982,7 @@ async function checkUpdate() {
 let ultimoDia = hoy();
 document.addEventListener('visibilitychange', () => { if (!document.hidden) { checkUpdate(); if (hoy() !== ultimoDia) { ultimoDia = hoy(); UI.listaFecha = null; } if (!$('.sheet')) render(); } });
 
-// Enlace para cargar alumnos: ...#alumnos=<base64url de JSON [[nombre, ropa], ...]>
+// Enlace para cargar alumnos: ...#alumnos=<base64url de JSON [[nombre], ...]>
 // (los nombres van solo en el enlace, no en el código)
 function importarDesdeEnlace() {
   const m = location.hash.match(/^#alumnos=([A-Za-z0-9_-]+)/);
@@ -1005,10 +993,10 @@ function importarDesdeEnlace() {
     const bytes = Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0));
     const lista = JSON.parse(new TextDecoder().decode(bytes));
     let n = 0;
-    for (const [nombre, ropa] of lista) {
+    for (const [nombre] of lista) {
       if (typeof nombre !== 'string' || !nombre.trim()) continue;
       if (DB.alumnos.some(a => a.nombre.toLowerCase() === nombre.trim().toLowerCase())) continue;
-      DB.alumnos.push({ id: uid() + n, nombre: nombre.trim(), cat: 'Sub-18', notas: '', ropa: !!ropa }); n++;
+      DB.alumnos.push({ id: uid() + n, nombre: nombre.trim(), cat: 'Sub-18', notas: '' }); n++;
     }
     guardar(); TAB = 'alumnos';
     setTimeout(() => toast(n ? n + ' alumnos añadidos' : 'Los alumnos ya estaban'), 300);
