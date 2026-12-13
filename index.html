@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '18';
+const APP_VERSION = '19';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -1101,7 +1101,21 @@ function hojaModalidad(id) {
   if (UI.mod !== id || !pruebasDe(M).includes(UI.prueba)) { UI.mod = id; UI.prueba = pruebasDe(M)[0]; }
   const p = UI.prueba;
   const extra = ((DB.pruebasExtra || {})[id] || []).includes(p) && !DB.marcas.some(m => m.mod === id && m.prueba === p);
-  let b = `<div class="chips">${pruebasDe(M).map(x => `<button class="chip ${x === p ? 'on' : ''}" data-a="prueba" data-p="${esc(x)}">${esc(x)}</button>`).join('')}${M.libre ? `<button class="chip" style="border-style:dashed;color:var(--tartan)" data-a="otraDist" data-mod="${id}">+ Otra distancia</button>` : ''}</div>
+  if (id === 'long') {
+    const tabs = `<div class="seg" style="margin-bottom:14px"><button class="${UI.longVista !== 'pies' ? 'on' : ''}" data-a="longVista" data-v="salto">Salto (metros)</button><button class="${UI.longVista === 'pies' ? 'on' : ''}" data-a="longVista" data-v="pies">Carrera (pies)</button></div>`;
+    if (UI.longVista === 'pies') {
+      const con = DB.alumnos.filter(a => a.pies).length;
+      abrir(M.nombre, `Carrera de ${APOYOS_LONG} apoyos`, tabs + `<div class="card small mut" style="margin-bottom:10px">Los pies que mide cada uno desde la tabla para empezar la carrera (${APOYOS_LONG} apoyos). Se guarda al escribir. ${con} de ${DB.alumnos.length} apuntados.</div>
+        <div class="card" style="padding:6px 14px">${alumnosOrd().map(a => `<label class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp">${esc(a.nombre)}</span>
+          <input class="in" type="number" inputmode="numeric" min="1" max="200" data-pies="${a.id}" value="${a.pies || ''}" placeholder="—" style="width:84px;text-align:center"><span class="mut small" style="width:30px">pies</span></label>`).join('')}</div>`);
+      for (const el of document.querySelectorAll('[data-pies]')) el.onchange = () => {
+        const a = alumno(el.dataset.pies), v = Math.round(Number(el.value));
+        if (!a) return; if (v > 0) a.pies = v; else delete a.pies; guardar(); toast(v > 0 ? `${nombreCorto(a.id)}: ${v} pies` : 'Quitado');
+      };
+      return;
+    }
+  }
+  let b = (id === 'long' ? `<div class="seg" style="margin-bottom:14px"><button class="on" data-a="longVista" data-v="salto">Salto (metros)</button><button data-a="longVista" data-v="pies">Carrera (pies)</button></div>` : '') + `<div class="chips">${pruebasDe(M).map(x => `<button class="chip ${x === p ? 'on' : ''}" data-a="prueba" data-p="${esc(x)}">${esc(x)}</button>`).join('')}${M.libre ? `<button class="chip" style="border-style:dashed;color:var(--tartan)" data-a="otraDist" data-mod="${id}">+ Otra distancia</button>` : ''}</div>
     ${extra ? `<div style="text-align:right;margin:-4px 0 8px"><button class="lnk small" style="color:var(--mut);font-weight:700" data-a="quitarDist" data-mod="${id}" data-p="${esc(p)}">Quitar la distancia ${esc(p)}</button></div>` : ''}
     <button class="btn pri full" data-a="apuntarMarcas" data-f="${hoy()}" data-mod="${id}">${IC.plus} Apuntar marcas</button>`;
   if (M.equipo) {
@@ -1120,16 +1134,7 @@ function hojaModalidad(id) {
     }).join('')}</div><div class="mut small" style="text-align:center">A la derecha: mejor marca, y lo que ha cambiado la última respecto a la anterior.</div>`
       : `<div class="card empty">Todavía no hay marcas en ${esc(p)}.</div>`;
   }
-  if (id === 'long') {
-    b += `<h2>Carrera · ${APOYOS_LONG} apoyos</h2><div class="card small mut" style="margin-bottom:10px">Pies de cada uno para marcar el inicio de la carrera. Se guarda al escribir.</div>
-      <div class="card" style="padding:6px 14px">${alumnosOrd().map(a => `<label class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp">${esc(a.nombre)}</span>
-        <input class="in" type="number" inputmode="numeric" min="1" max="200" data-pies="${a.id}" value="${a.pies || ''}" placeholder="—" style="width:84px;text-align:center"><span class="mut small" style="width:30px">pies</span></label>`).join('')}</div>`;
-  }
   abrir(M.nombre, M.tipo === 't' ? 'Tiempos' : 'Distancias', b);
-  for (const el of document.querySelectorAll('[data-pies]')) el.onchange = () => {
-    const a = alumno(el.dataset.pies), v = Math.round(Number(el.value));
-    if (!a) return; if (v > 0) a.pies = v; else delete a.pies; guardar(); toast(v > 0 ? `${nombreCorto(a.id)}: ${v} pies` : 'Quitado');
-  };
 }
 
 /* ---------- Apuntar marcas ---------- */
@@ -1586,6 +1591,7 @@ const ACT = {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
   importar: () => $('#ajFile').click(),
+  longVista: d => { UI.longVista = d.v; hojaModalidad('long'); },
   nubeGoogle: () => nubeGoogle(),
   nubeMail: d => nubeMail(!!d.crear),
   nubeSalir: () => nubeSalir(),
@@ -1766,7 +1772,7 @@ function importarPies() {
     let n = 0; const nadie = [];
     for (const [nombre, v] of lista) { const a = buscarAlumno(String(nombre || '')); if (!a) { nadie.push(nombre); continue; } if (v > 0 && a.pies !== v) { a.pies = v; n++; } }
     guardar(); TAB = 'entreno';
-    setTimeout(() => { hojaModalidad('long'); toast(n ? `Pies de ${n} alumno${n === 1 ? '' : 's'}` : 'Ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
+    setTimeout(() => { UI.longVista = 'pies'; hojaModalidad('long'); toast(n ? `Pies de ${n} alumno${n === 1 ? '' : 's'}` : 'Ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
   } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
 }
 importarDesdeEnlace();
