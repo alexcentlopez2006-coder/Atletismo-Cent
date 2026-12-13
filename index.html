@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '17';
+const APP_VERSION = '18';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -280,6 +280,7 @@ const EXAMEN = [
 ];
 const EXAMEN_CADA_MESES = 2;
 // Negativos por mal comportamiento: cada uno resta estos puntos en la liga
+const APOYOS_LONG = 10;   // apoyos de la carrera del salto de longitud
 const PUNTOS_NEGATIVO = 10;
 // Ejercicios típicos para elegir rápido al apuntar un entreno
 const EJ_RAPIDOS = ['Calentamiento', 'Carrera continua', 'Series', 'Fartlek', 'Cuestas', 'Técnica de carrera', 'Salidas', 'Multisaltos', 'Fuerza', 'Técnica de peso', 'Técnica de longitud', 'Técnica de altura', 'Relevos', 'Estiramientos'];
@@ -1119,7 +1120,16 @@ function hojaModalidad(id) {
     }).join('')}</div><div class="mut small" style="text-align:center">A la derecha: mejor marca, y lo que ha cambiado la última respecto a la anterior.</div>`
       : `<div class="card empty">Todavía no hay marcas en ${esc(p)}.</div>`;
   }
+  if (id === 'long') {
+    b += `<h2>Carrera · ${APOYOS_LONG} apoyos</h2><div class="card small mut" style="margin-bottom:10px">Pies de cada uno para marcar el inicio de la carrera. Se guarda al escribir.</div>
+      <div class="card" style="padding:6px 14px">${alumnosOrd().map(a => `<label class="row" style="padding:7px 0;border-bottom:1px solid var(--line)"><span class="sp">${esc(a.nombre)}</span>
+        <input class="in" type="number" inputmode="numeric" min="1" max="200" data-pies="${a.id}" value="${a.pies || ''}" placeholder="—" style="width:84px;text-align:center"><span class="mut small" style="width:30px">pies</span></label>`).join('')}</div>`;
+  }
   abrir(M.nombre, M.tipo === 't' ? 'Tiempos' : 'Distancias', b);
+  for (const el of document.querySelectorAll('[data-pies]')) el.onchange = () => {
+    const a = alumno(el.dataset.pies), v = Math.round(Number(el.value));
+    if (!a) return; if (v > 0) a.pies = v; else delete a.pies; guardar(); toast(v > 0 ? `${nombreCorto(a.id)}: ${v} pies` : 'Quitado');
+  };
 }
 
 /* ---------- Apuntar marcas ---------- */
@@ -1197,6 +1207,7 @@ function hojaFicha(aid) {
   const as = asistencia(aid);
   let b = `<div class="stat3"><div class="stat"><b>${as.pct != null ? as.pct + '%' : '—'}</b><span>Asistencia</span></div><div class="stat"><b>${as.vino}</b><span>Ha venido</span></div><div class="stat"><b style="${as.faltas.length ? 'color:var(--red)' : ''}">${as.faltas.length}</b><span>Faltas</span></div></div>`;
   if (as.faltas.length) b += `<div class="mut small" style="margin-top:8px">Faltas: ${as.faltas.slice(0, 8).map(fCorta).join(', ')}${as.faltas.length > 8 ? '…' : ''}</div>`;
+  if (a.pies) b += `<div class="card small" style="margin-top:10px"><b>Carrera de longitud:</b> ${a.pies} pies (${APOYOS_LONG} apoyos)</div>`;
   b += `<h2>Progreso</h2>`;
   const filas = [];
   for (const M of MODALIDADES) { if (M.equipo) continue; for (const p of pruebasDe(M)) { const r = resumen(aid, M.id, p); if (r) filas.push({ M, p, r }); } }
@@ -1744,7 +1755,22 @@ function quitarMarcas() {
     setTimeout(() => toast(n ? `${n} marca${n === 1 ? '' : 's'} quitada${n === 1 ? '' : 's'}` : 'Esas marcas ya no estaban'), 300);
   } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
 }
+// Enlace para los pies de la carrera de longitud: ...#pies=<base64url de JSON [[nombre, pies], ...]>
+function importarPies() {
+  const m = location.hash.match(/^#pies=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const lista = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    let n = 0; const nadie = [];
+    for (const [nombre, v] of lista) { const a = buscarAlumno(String(nombre || '')); if (!a) { nadie.push(nombre); continue; } if (v > 0 && a.pies !== v) { a.pies = v; n++; } }
+    guardar(); TAB = 'entreno';
+    setTimeout(() => { hojaModalidad('long'); toast(n ? `Pies de ${n} alumno${n === 1 ? '' : 's'}` : 'Ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
+  } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
+}
 importarDesdeEnlace();
+importarPies();
 quitarMarcas();
 importarMarcas();
 importarEntreno();
