@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '21';
+const APP_VERSION = '22';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -374,6 +374,62 @@ function nubeError(e) {
   nubeEstado(NUBE.user ? 'error' : 'off');
   if (NUBE.err) toast(NUBE.err);
 }
+// Junta lo de este dispositivo (a) con lo de la nube (b) sin perder nada de ninguno de los dos.
+// Los alumnos con el mismo nombre se tratan como el mismo; si algo está en los dos sitios, gana lo de este dispositivo.
+function juntarDatos(a, b) {
+  a = JSON.parse(JSON.stringify(a)); b = JSON.parse(JSON.stringify(b));
+  const low = t => String(t || '').trim().toLowerCase();
+  // 1) mismo alumno con distinto id: pasar los ids de b a los de a
+  const map = {};
+  for (const x of b.alumnos || []) { const y = (a.alumnos || []).find(z => z.id !== x.id && low(z.nombre) === low(x.nombre)); if (y) map[x.id] = y.id; }
+  const id = k => map[k] || k, keys = o => { const r = {}; for (const k in o || {}) r[id(k)] = o[k]; return r; };
+  for (const m of b.marcas || []) { if (m.alumno) m.alumno = id(m.alumno); if (m.equipo) m.equipo = m.equipo.map(id); }
+  for (const n of b.negativos || []) n.aid = id(n.aid);
+  for (const c of b.comps || []) { c.inscritos = (c.inscritos || []).map(id); c.det = keys(c.det); }
+  for (const f in b.sesiones || {}) {
+    const x = b.sesiones[f]; x.asist = keys(x.asist);
+    for (const e of x.ejercicios || []) e.res = keys(e.res);
+    if (x.examen && x.examen.res) for (const pid in x.examen.res) x.examen.res[pid] = keys(x.examen.res[pid]);
+  }
+  b.alumnos = (b.alumnos || []).filter(x => !map[x.id]);
+  // 2) unir listas
+  const unir = (xa = [], xb = [], clave = o => o.id) => { const m = new Map(); for (const o of xb) m.set(clave(o), o); for (const o of xa) m.set(clave(o), { ...(m.get(clave(o)) || {}), ...o }); return [...m.values()]; };
+  const set = (x = [], y = []) => [...new Set([...y, ...x])];
+  const r = { ...b, ...a };
+  r.cfg = { ...(b.cfg || {}), ...(a.cfg || {}) };
+  r.borrados = set(a.borrados, (b.borrados || []).map(id)); r.borradosN = set(a.borradosN, b.borradosN);
+  r.marcasQuitadas = set(a.marcasQuitadas, (b.marcasQuitadas || []).map(k => { const p = k.split('|'); p[3] = id(p[3]); return p.join('|'); }));
+  r.alumnos = unir(a.alumnos, b.alumnos).filter(x => !r.borrados.includes(x.id) && !r.borradosN.includes(low(x.nombre)));
+  r.marcas = unir(a.marcas, b.marcas, m => [m.fecha, m.mod, m.prueba, m.alumno || (m.equipo || []).join(','), Number(m.valor).toFixed(3)].join('|'))
+    .filter(m => !r.marcasQuitadas.includes([m.fecha, m.mod, m.prueba, m.alumno, m.valor].join('|')));
+  r.comps = unir(a.comps, b.comps, c => c.nombre + '|' + c.fecha).filter(c => !r.borrados.includes(c.id));
+  for (const c of r.comps) { const o = (b.comps || []).find(x => x.nombre === c.nombre && x.fecha === c.fecha); if (o && o !== c) { c.inscritos = set(c.inscritos, o.inscritos); c.det = { ...(o.det || {}), ...(c.det || {}) }; } }
+  r.avisos = unir(a.avisos, b.avisos).filter(x => !r.borrados.includes(x.id));
+  r.negativos = unir(a.negativos, b.negativos).filter(x => !r.borrados.includes(x.id));
+  r.pruebasExtra = { ...(b.pruebasExtra || {}) }; for (const k in a.pruebasExtra || {}) r.pruebasExtra[k] = set(a.pruebasExtra[k], r.pruebasExtra[k]);
+  r.sesiones = {};
+  for (const f of new Set([...Object.keys(a.sesiones || {}), ...Object.keys(b.sesiones || {})])) {
+    const x = (a.sesiones || {})[f] || {}, y = (b.sesiones || {})[f] || {}, z = { ...y, ...x };
+    z.plan = x.plan || y.plan; z.hecho = x.hecho || y.hecho;
+    if (x.asist || y.asist) z.asist = { ...(y.asist || {}), ...(x.asist || {}) };
+    if (x.ejercicios || y.ejercicios) {
+      z.ejercicios = unir(x.ejercicios, y.ejercicios, e => low(e.nombre));
+      for (const e of z.ejercicios) { const o = (y.ejercicios || []).find(q => low(q.nombre) === low(e.nombre)); if (o && o !== e) e.res = { ...(o.res || {}), ...(e.res || {}) }; }
+    }
+    if (x.examen || y.examen) { z.examen = { ...(y.examen || {}), ...(x.examen || {}), res: {} }; for (const pid of new Set([...Object.keys(x.examen?.res || {}), ...Object.keys(y.examen?.res || {})])) z.examen.res[pid] = { ...(y.examen?.res?.[pid] || {}), ...(x.examen?.res?.[pid] || {}) }; }
+    r.sesiones[f] = z;
+  }
+  return r;
+}
+async function nubeJuntar() {
+  if (!NUBE.user) return;
+  nubeEstado('subiendo');
+  try {
+    const snap = await NUBE.fb.fs.getDoc(nubeDoc());
+    if (snap.exists()) { DB = juntarDatos(DB, JSON.parse(snap.data().json)); localStorage.setItem(KEY, JSON.stringify(DB)); DB = cargar(); }
+    await subir(); render(); hojaAjustes(); toast('Juntado: ' + cuenta(DB));
+  } catch (e) { nubeError(e); }
+}
 function aplicarRemoto(r) {
   let d; try { d = JSON.parse(r.json); } catch (e) { return; }
   localStorage.setItem(KEY, JSON.stringify(d)); DB = cargar();
@@ -404,8 +460,8 @@ async function nubeConectar(u) {
       else if (vacio || (meta.t && !meta.pend)) { aplicarRemoto(r); nubeEstado('ok'); toast('Datos cargados de la nube'); }
       else {
         let d = null; try { d = JSON.parse(r.json); } catch (e) {}
-        const usarNube = d && confirm(`En la nube hay ${cuenta(d)}.\nEn este dispositivo hay ${cuenta(DB)}.\n\n¿Usar los de la NUBE? (Cancelar = quedarse con los de este dispositivo y subirlos)`);
-        if (usarNube) { aplicarRemoto(r); nubeEstado('ok'); } else await subir();
+        if (d) { DB = juntarDatos(DB, d); localStorage.setItem(KEY, JSON.stringify(DB)); DB = cargar(); render(); toast('Datos juntados con la nube'); }
+        await subir();
       }
     }
   } catch (e) { return nubeError(e); }
@@ -413,7 +469,11 @@ async function nubeConectar(u) {
   NUBE.unsub = NUBE.fb.fs.onSnapshot(nubeDoc(), snap => {
     if (snap.metadata.hasPendingWrites || !snap.exists()) return;
     const r = snap.data(), meta = syncMeta();
-    if (r.t === meta.t || meta.pend || r.t < (meta.t || 0)) return;
+    if (r.t === meta.t || r.t < (meta.t || 0)) return;
+    if (meta.pend) {   // cambios aquí sin subir y también en otro sitio: juntar los dos
+      try { DB = juntarDatos(DB, JSON.parse(r.json)); localStorage.setItem(KEY, JSON.stringify(DB)); DB = cargar(); render(); } catch (e) {}
+      return subir();
+    }
     aplicarRemoto(r); nubeEstado('ok');
   }, nubeError);
 }
@@ -426,6 +486,9 @@ function nubeHtml() {
   if (NUBE.user) {
     const txt = { ok: 'Todo guardado en la nube.', subiendo: 'Guardando…', error: NUBE.err || 'Error al guardar.', off: '' }[NUBE.estado] || '';
     return `<div class="card small"><b>Conectado</b>${NUBE.user.email ? ' como ' + esc(NUBE.user.email) : ''}<br><span class="mut">${esc(txt)}${!navigator.onLine ? ' Sin internet: se subirá cuando vuelva.' : ''}</span></div>
+      <div class="mut small" style="margin:8px 2px">En este dispositivo: ${cuenta(DB)}.</div>
+      <button class="btn pri full" data-a="nubeJuntar">Juntar con la nube</button>
+      <div class="mut small" style="margin:6px 2px 0">Si el móvil y Safari (u otro dispositivo) muestran cosas distintas, pulsa aquí en uno de ellos: se junta todo y le llega al otro.</div>
       <div class="btns"><button class="btn" data-a="nubeSubir">Guardar ahora</button><button class="btn" data-a="nubeSalir">Salir</button></div>`;
   }
   if (m.uid && NUBE.estado === 'off' && !NUBE.fb) return `<div class="card small mut">Conectando…</div>`;
@@ -1626,6 +1689,7 @@ const ACT = {
   nubeMail: d => nubeMail(!!d.crear),
   nubeSalir: () => nubeSalir(),
   nubeSubir: () => subir(),
+  nubeJuntar: () => nubeJuntar(),
 };
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t) { cerrar(true); return ir(t.dataset.tab); }
