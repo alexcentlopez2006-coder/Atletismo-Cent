@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '24';
+const APP_VERSION = '25';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -482,7 +482,7 @@ async function nubeConectar(u) {
 
 /* ---------- Buzón: Claude deja aquí los datos y la app los mete sola ---------- */
 // Ruta buzon/<clave>/mensajes. Solo quien sabe la clave puede dejar mensajes; solo tu cuenta puede leerlos y borrarlos.
-const BUZON_TIPOS = { alumnos: () => importarDesdeEnlace(), marcas: () => importarMarcas(), quitar: () => quitarMarcas(), dia: () => importarDia(), entreno: () => importarEntreno(), pies: () => importarPies(), comp: () => importarComp() };
+const BUZON_TIPOS = { alumnos: () => importarDesdeEnlace(), marcas: () => importarMarcas(), quitar: () => quitarMarcas(), dia: () => importarDia(), entreno: () => importarEntreno(), pies: () => importarPies(), comp: () => importarComp(), neg: () => importarNegativos() };
 const buzonHechos = new Set();
 function buzonEscuchar() {
   if (NUBE.unsubBuzon) { NUBE.unsubBuzon(); NUBE.unsubBuzon = null; }
@@ -493,7 +493,8 @@ function buzonEscuchar() {
     for (const d of docs) {
       buzonHechos.add(d.id);
       const { tipo, datos } = d.data();
-      if (BUZON_TIPOS[tipo] && /^[A-Za-z0-9_-]+$/.test(datos || '')) {
+      if (!BUZON_TIPOS[tipo]) continue;   // tipo nuevo que esta versión no conoce: se deja para cuando se actualice
+      if (/^[A-Za-z0-9_-]+$/.test(datos || '')) {
         history.replaceState(null, '', location.pathname + location.search + '#' + tipo + '=' + datos);
         BUZON_TIPOS[tipo]();
       }
@@ -1739,8 +1740,8 @@ const ACT = {
   pegarEnlace: async () => {
     let t = '';
     try { t = await navigator.clipboard.readText(); } catch (e) {}
-    if (!/#(alumnos|marcas|quitar|dia|entreno|pies|comp)=/.test(t)) t = prompt('Pega aquí el enlace') || '';
-    const m = t.trim().match(/#((alumnos|marcas|quitar|dia|entreno|pies|comp)=[A-Za-z0-9_-]+)/);
+    if (!/#(alumnos|marcas|quitar|dia|entreno|pies|comp|neg)=/.test(t)) t = prompt('Pega aquí el enlace') || '';
+    const m = t.trim().match(/#((alumnos|marcas|quitar|dia|entreno|pies|comp|neg)=[A-Za-z0-9_-]+)/);
     if (!m) return t && toast('Eso no es un enlace de la app');
     location.replace(location.pathname + '?i=' + Date.now() + '#' + m[1]);
   },
@@ -1961,8 +1962,27 @@ function importarComp() {
     setTimeout(() => { toast('Competición guardada'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
   } catch (e) { setTimeout(() => toast('El enlace de la competición no es válido'), 300); }
 }
+// Enlace de negativos: ...#neg=<base64url de JSON [[fecha, nombre, motivo], ...]>
+function importarNegativos() {
+  const m = location.hash.match(/^#neg=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const lista = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    let n = 0; const nadie = [];
+    for (const [fecha, nombre, motivo] of lista) {
+      const a = buscarAlumno(String(nombre || '')); if (!a) { nadie.push(nombre); continue; }
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha) || DB.negativos.some(x => x.aid === a.id && x.fecha === fecha && (x.motivo || '') === (motivo || ''))) continue;
+      DB.negativos.push({ id: uid() + n, aid: a.id, fecha, motivo: motivo || '' }); n++;
+    }
+    guardar(); TAB = 'alumnos';
+    setTimeout(() => { toast(n ? `${n} negativo${n === 1 ? '' : 's'} puesto${n === 1 ? '' : 's'}` : 'Esos negativos ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
+  } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
+}
 importarDesdeEnlace();
 importarComp();
+importarNegativos();
 importarPies();
 quitarMarcas();
 importarMarcas();
