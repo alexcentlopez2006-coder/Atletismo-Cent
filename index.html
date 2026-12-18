@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '23';
+const APP_VERSION = '24';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -833,7 +833,9 @@ function vInicio() {
   for (const c of urgente) {
     const n = diasEntre(h, c.fecha);
     html += `<button class="card" data-a="editComp" data-id="${c.id}" style="display:block;width:100%;text-align:left;border:2px solid var(--tartan);margin-top:16px">
-      <div class="kicker">${n === 0 ? '¡Hoy se compite!' : n === 1 ? 'Competición mañana' : `Competición en ${n} días`}</div>
+      ${(() => { const q = compQuien(c).filter(x => x.hora).sort((a, b) => a.hora.localeCompare(b.hora))[0];
+        return `<div class="row" style="align-items:flex-start"><div class="kicker sp">${n === 0 ? '¡Hoy se compite!' : n === 1 ? 'Competición mañana' : `Competición en ${n} días`}</div>
+        ${q ? `<div style="text-align:right;line-height:1.15"><div class="cuenta" data-cuenta="${c.fecha}T${q.hora}" style="font-weight:900;font-size:20px;color:var(--tartan);font-variant-numeric:tabular-nums">${cuentaAtras(c.fecha + 'T' + q.hora)}</div><div class="mut small">${esc(nombreCorto(q.id))} · ${esc(q.hora)}</div></div>` : ''}</div>`; })()}
       <div class="big" style="font-size:24px">${esc(c.nombre)}</div>
       <div class="mut small">${fLarga(c.fecha)}${c.hora ? ' · ' + esc(c.hora) : ''}${c.lugar ? ' · ' + esc(c.lugar) : ''}</div>
       ${compQuienHtml(c)}</button>`;
@@ -904,6 +906,14 @@ function vInicio() {
   html += `<div class="foot">${NUBE.user ? 'Todo se guarda en la nube.' : 'Los datos se guardan en este móvil. Conecta la nube en Ajustes (⚙︎).'}</div>`;
   return html;
 }
+// Cuenta atrás hasta una fecha y hora ("2026-12-19T10:57")
+function cuentaAtras(fh) {
+  const ms = new Date(fh + ':00') - new Date();
+  if (ms <= 0) return ms > -3 * 3600e3 ? '¡Ya!' : '';
+  const t = Math.floor(ms / 1000), d = Math.floor(t / 86400), h = Math.floor(t % 86400 / 3600), m = Math.floor(t % 3600 / 60), sg = t % 60;
+  return d ? `${d} d ${h} h` : h ? `${h} h ${pad(m)} min` : `${pad(m)}:${pad(sg)}`;
+}
+setInterval(() => { for (const el of document.querySelectorAll('[data-cuenta]')) el.textContent = cuentaAtras(el.dataset.cuenta); }, 1000);
 function compLi(c) {
   const n = diasEntre(hoy(), c.fecha), d = pd(c.fecha), pas = n < 0;
   return `<button class="li" data-a="editComp" data-id="${c.id}" ${pas ? 'style="opacity:.55"' : ''}>
