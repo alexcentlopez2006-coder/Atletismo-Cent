@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '22';
+const APP_VERSION = '23';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -434,6 +434,7 @@ function aplicarRemoto(r) {
   let d; try { d = JSON.parse(r.json); } catch (e) { return; }
   localStorage.setItem(KEY, JSON.stringify(d)); DB = cargar();
   setSyncMeta({ t: r.t, pend: false });
+  if (DB.cfg.buzon && !NUBE.unsubBuzon) buzonEscuchar();
   render();
 }
 async function subir() {
@@ -476,10 +477,57 @@ async function nubeConectar(u) {
     }
     aplicarRemoto(r); nubeEstado('ok');
   }, nubeError);
+  buzonEscuchar();
+}
+
+/* ---------- Buzón: Claude deja aquí los datos y la app los mete sola ---------- */
+// Ruta buzon/<clave>/mensajes. Solo quien sabe la clave puede dejar mensajes; solo tu cuenta puede leerlos y borrarlos.
+const BUZON_TIPOS = { alumnos: () => importarDesdeEnlace(), marcas: () => importarMarcas(), quitar: () => quitarMarcas(), dia: () => importarDia(), entreno: () => importarEntreno(), pies: () => importarPies(), comp: () => importarComp() };
+const buzonHechos = new Set();
+function buzonEscuchar() {
+  if (NUBE.unsubBuzon) { NUBE.unsubBuzon(); NUBE.unsubBuzon = null; }
+  const clave = DB.cfg.buzon; if (!clave || !NUBE.user || !NUBE.fb) return;
+  const { fs, D } = NUBE.fb;
+  NUBE.unsubBuzon = fs.onSnapshot(fs.collection(D, 'buzon', clave, 'mensajes'), snap => {
+    const docs = snap.docs.filter(d => !buzonHechos.has(d.id)).sort((a, b) => (a.data().t || 0) - (b.data().t || 0));
+    for (const d of docs) {
+      buzonHechos.add(d.id);
+      const { tipo, datos } = d.data();
+      if (BUZON_TIPOS[tipo] && /^[A-Za-z0-9_-]+$/.test(datos || '')) {
+        history.replaceState(null, '', location.pathname + location.search + '#' + tipo + '=' + datos);
+        BUZON_TIPOS[tipo]();
+      }
+      fs.deleteDoc(d.ref).catch(() => {});
+    }
+    if (docs.length) render();
+  }, e => { NUBE.err = 'El buzón no funciona todavía: revisa las reglas de Firestore.'; nubeEstado(NUBE.estado); });
+}
+function buzonReglas() {
+  return `rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /entrenadores/{uid}/{doc=**} {
+      allow read, write: if request.auth != null && request.auth.uid == uid;
+    }
+    match /buzon/${DB.cfg.buzon}/mensajes/{id} {
+      allow create: if request.resource.data.keys().hasOnly(['tipo', 'datos', 't'])
+        && request.resource.data.tipo is string && request.resource.data.datos is string
+        && request.resource.data.datos.size() < 200000;
+      allow read, delete: if request.auth != null && request.auth.uid == '${NUBE.user ? NUBE.user.uid : ''}';
+    }
+  }
+}`;
+}
+function buzonHtml() {
+  if (!NUBE.user) return `<div class="card small mut">Conéctate a la nube para usar el buzón.</div>`;
+  if (!DB.cfg.buzon) return `<div class="card small mut">Con el buzón, Claude mete los datos directamente en la app, sin enlaces.</div><button class="btn pri full" data-a="buzonActivar">Activar buzón</button>`;
+  return `<div class="card small"><b>Buzón activado</b><br><span class="mut">Clave para Claude:</span> <b style="word-break:break-all">${esc(DB.cfg.buzon)}</b></div>
+    <div class="btns"><button class="btn" data-a="buzonCopiar" data-q="clave">Copiar clave</button><button class="btn" data-a="buzonCopiar" data-q="reglas">Copiar reglas</button></div>`;
 }
 function nubeEstado(e) {
   NUBE.estado = e; if (e !== 'error') NUBE.err = '';
   const box = document.getElementById('nubeBox'); if (box) box.innerHTML = nubeHtml();
+  const bb = document.getElementById('buzonBox'); if (bb) bb.innerHTML = buzonHtml();
 }
 function nubeHtml() {
   const m = syncMeta();
@@ -1552,6 +1600,8 @@ function hojaAjustes() {
     <button class="btn full" data-a="pegarEnlace">Pegar enlace</button>
     <h2>Nube</h2>
     <div id="nubeBox">${nubeHtml()}</div>
+    <h2>Buzón de Claude</h2>
+    <div id="buzonBox">${buzonHtml()}</div>
     <h2>Copia de seguridad</h2>
     <div class="card small mut">Además de la nube, puedes descargar una copia en un archivo. Si no usas la nube, hazlo de vez en cuando (y antes de cambiar de móvil) para no perder nada.</div>
     <div class="btns"><button class="btn" data-a="exportar">Descargar copia</button><button class="btn" data-a="importar">Cargar copia</button></div>
@@ -1690,6 +1740,16 @@ const ACT = {
   nubeSalir: () => nubeSalir(),
   nubeSubir: () => subir(),
   nubeJuntar: () => nubeJuntar(),
+  buzonActivar: () => {
+    const b = new Uint8Array(18); crypto.getRandomValues(b);
+    DB.cfg.buzon = [...b].map(x => 'abcdefghijkmnpqrstuvwxyz23456789'[x % 32]).join('');
+    guardar(); buzonEscuchar(); hojaAjustes(); toast('Buzón activado');
+  },
+  buzonCopiar: async d => {
+    const t = d.q === 'clave' ? DB.cfg.buzon : buzonReglas();
+    try { await navigator.clipboard.writeText(t); toast(d.q === 'clave' ? 'Clave copiada' : 'Reglas copiadas'); }
+    catch (e) { prompt('Copia esto:', t); }
+  },
 };
 document.addEventListener('click', e => {
   const t = e.target.closest('[data-tab]'); if (t) { cerrar(true); return ir(t.dataset.tab); }
