@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '20';
+const APP_VERSION = '21';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -1484,6 +1484,9 @@ function hojaAjustes() {
     <label class="f"><span>Nombre del club</span><input class="in" id="ajClub" value="${esc(DB.cfg.club || CLUB.nombre)}"></label>
     <label class="f"><span>Subtítulo</span><input class="in" id="ajSub" value="${esc(DB.cfg.sub || CLUB.sub)}"></label>
     <button class="btn pri full" data-a="guardarAjustes">Guardar</button>
+    <h2>Enlaces</h2>
+    <div class="card small mut">En iPhone los enlaces se abren en Safari, no en esta app. Si estás conectado a la nube llegan solos; si no, copia el enlace y pégalo aquí.</div>
+    <button class="btn full" data-a="pegarEnlace">Pegar enlace</button>
     <h2>Nube</h2>
     <div id="nubeBox">${nubeHtml()}</div>
     <h2>Copia de seguridad</h2>
@@ -1610,6 +1613,14 @@ const ACT = {
     setTimeout(() => URL.revokeObjectURL(a.href), 2000);
   },
   importar: () => $('#ajFile').click(),
+  pegarEnlace: async () => {
+    let t = '';
+    try { t = await navigator.clipboard.readText(); } catch (e) {}
+    if (!/#(alumnos|marcas|quitar|dia|entreno|pies|comp)=/.test(t)) t = prompt('Pega aquí el enlace') || '';
+    const m = t.trim().match(/#((alumnos|marcas|quitar|dia|entreno|pies|comp)=[A-Za-z0-9_-]+)/);
+    if (!m) return t && toast('Eso no es un enlace de la app');
+    location.replace(location.pathname + '?i=' + Date.now() + '#' + m[1]);
+  },
   longVista: d => { UI.longVista = d.v; hojaModalidad('long'); },
   nubeGoogle: () => nubeGoogle(),
   nubeMail: d => nubeMail(!!d.crear),
