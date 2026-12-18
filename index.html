@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '19';
+const APP_VERSION = '20';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -496,6 +496,16 @@ const nombreA = id => alumno(id)?.nombre || '—';
 const alumnosOrd = () => [...DB.alumnos].sort((a, b) => a.nombre.localeCompare(b.nombre, 'es'));
 // Solo cuentan las competiciones en las que hay algún alumno nuestro inscrito
 const inscritos = c => (c.inscritos || []).filter(id => alumno(id));
+// Quién compite, qué prueba y a qué hora (ordenado por hora de llamada)
+function compQuien(c) {
+  return inscritos(c).map(id => ({ id, ...((c.det || {})[id] || {}) }))
+    .sort((a, b) => (a.llamada || a.hora || '99').localeCompare(b.llamada || b.hora || '99') || nombreA(a.id).localeCompare(nombreA(b.id)));
+}
+function compQuienHtml(c) {
+  return `<div style="margin-top:8px">${compQuien(c).map(q => `<div class="row small" style="padding:6px 0;border-top:1px solid var(--line);align-items:flex-start">
+    <b class="sp" style="font-weight:800">${esc(nombreCorto(q.id))}<br><span class="mut" style="font-weight:600">${esc(q.prueba || 'Prueba sin poner')}</span></b>
+    <span style="text-align:right">${q.llamada ? `Llamada <b>${esc(q.llamada)}</b>` : '<span class="mut">Llamada —</span>'}<br>${q.hora ? `Prueba <b>${esc(q.hora)}</b>` : '<span class="mut">Prueba —</span>'}</span></div>`).join('')}</div>`;
+}
 const compsNuestras = () => DB.comps.filter(c => inscritos(c).length > 0);
 const corto1 = n => { const p = n.split(/\s+/); return p.length > 1 ? `${p[0]} ${p[1][0]}.` : p[0]; };
 const nombreCorto = id => {
@@ -715,7 +725,7 @@ function vInicio() {
       <div class="kicker">${n === 0 ? '¡Hoy se compite!' : n === 1 ? 'Competición mañana' : `Competición en ${n} días`}</div>
       <div class="big" style="font-size:24px">${esc(c.nombre)}</div>
       <div class="mut small">${fLarga(c.fecha)}${c.hora ? ' · ' + esc(c.hora) : ''}${c.lugar ? ' · ' + esc(c.lugar) : ''}</div>
-      <div class="small" style="margin-top:8px;font-weight:700">Van: ${inscritos(c).map(nombreCorto).map(esc).join(', ')}</div></button>`;
+      ${compQuienHtml(c)}</button>`;
   }
   // Entreno de hoy
   html += `<h2>Hoy</h2>`;
@@ -969,7 +979,7 @@ function hojaDia(f) {
   const vinieron = Object.values(as).filter(Boolean).length;
   let sub = x.entreno ? (x.s.estado === 'extra' ? 'Entreno extra' : 'Día de entreno') : (x.motivo || 'No hay entreno');
   let b = '';
-  if (x.comps.length) b += x.comps.map(c => `<button class="card" data-a="editComp" data-id="${c.id}" style="display:block;width:100%;text-align:left;border:2px solid var(--tartan)"><div class="kicker">Competición</div><b>${esc(c.nombre)}</b><div class="mut small">${[c.hora, c.lugar].filter(Boolean).map(esc).join(' · ')}</div><div class="small" style="margin-top:6px;font-weight:700">Van: ${inscritos(c).map(nombreCorto).map(esc).join(', ')}</div></button>`).join('');
+  if (x.comps.length) b += x.comps.map(c => `<button class="card" data-a="editComp" data-id="${c.id}" style="display:block;width:100%;text-align:left;border:2px solid var(--tartan)"><div class="kicker">Competición</div><b>${esc(c.nombre)}</b><div class="mut small">${[c.hora, c.lugar].filter(Boolean).map(esc).join(' · ')}</div>${compQuienHtml(c)}</button>`).join('');
   if (x.examen) {
     const res = x.s.examen.res || {}, hechas = EXAMEN.filter(P => Object.keys(res[P.id] || {}).length).length;
     b += `<div class="card oro"><div class="kicker">Día de examen</div><b style="font-size:17px">${hechas ? `${hechas} de ${EXAMEN.length} pruebas apuntadas` : 'Pruebas: ' + EXAMEN.map(P => P.nombre).join(', ')}</b>
@@ -1283,8 +1293,16 @@ function hojaEditComp(id) {
     <h2>Quién va de Tajamar</h2>
     ${DB.alumnos.length ? `<div class="list" id="ecIns">${alumnosOrd().map(a => `<button class="chk ${(c.inscritos || []).includes(a.id) ? 'on' : ''}" data-a="toggleChk" data-id="${a.id}"><span class="box">${IC.ok}</span>${esc(a.nombre)}</button>`).join('')}</div>`
       : '<div class="card empty">Añade primero los alumnos para marcar quién va.</div>'}
+    <h2>Prueba y horario de cada uno</h2>
+    <div id="ecDet">${alumnosOrd().map(a => { const q = (c.det || {})[a.id] || {}; return `<div class="card" data-det="${a.id}" style="padding:10px 14px;${(c.inscritos || []).includes(a.id) ? '' : 'display:none'}">
+      <b>${esc(a.nombre)}</b>
+      <label class="f" style="margin-top:6px"><span>Prueba</span><input class="in" data-k="prueba" value="${esc(q.prueba || '')}" placeholder="Ej.: 500 m Sub-10"></label>
+      <div class="row"><label class="f sp"><span>Hora de llamada</span><input type="time" class="in" data-k="llamada" value="${esc(q.llamada || '')}"></label><label class="f sp"><span>Hora de la prueba</span><input type="time" class="in" data-k="hora" value="${esc(q.hora || '')}"></label></div></div>`; }).join('')}</div>
     <button class="btn pri full" data-a="guardarComp" data-id="${id || ''}">Guardar</button>
     ${id ? `<button class="btn danger full" style="margin-top:10px" data-a="borrarComp" data-id="${id}">Borrar competición</button>` : ''}`);
+  const ins = $('#ecIns'); if (ins) ins.addEventListener('click', () => setTimeout(() => {
+    for (const b of ins.querySelectorAll('.chk')) { const r = document.querySelector(`[data-det="${b.dataset.id}"]`); if (r) r.style.display = b.classList.contains('on') ? '' : 'none'; }
+  }));
 }
 
 /* ---------- Excel de asistencia (xlsx hecho a mano, sin librerías) ---------- */
@@ -1573,7 +1591,8 @@ const ACT = {
   editComp: d => hojaEditComp(d.id),
   guardarComp: d => {
     const c = { nombre: $('#ecNom').value.trim(), fecha: $('#ecFecha').value, hora: $('#ecHora').value, lugar: $('#ecLugar').value.trim(), nota: $('#ecNota').value.trim(),
-      inscritos: [...document.querySelectorAll('#ecIns .chk.on')].map(b => b.dataset.id) };
+      inscritos: [...document.querySelectorAll('#ecIns .chk.on')].map(b => b.dataset.id), det: {} };
+    for (const aid of c.inscritos) { const r = document.querySelector(`[data-det="${aid}"]`); if (!r) continue; const q = {}; for (const i of r.querySelectorAll('[data-k]')) if (i.value.trim()) q[i.dataset.k] = i.value.trim(); c.det[aid] = q; }
     if (!c.nombre || !c.fecha) return toast('Pon nombre y fecha');
     if (d.id) Object.assign(DB.comps.find(x => x.id === d.id), c); else DB.comps.push({ id: uid(), ...c });
     guardar(); render(); toast(c.inscritos.length ? 'Competición guardada' : 'Guardada (sin inscritos: no sale en Inicio)'); hojaComps();
@@ -1775,7 +1794,30 @@ function importarPies() {
     setTimeout(() => { UI.longVista = 'pies'; hojaModalidad('long'); toast(n ? `Pies de ${n} alumno${n === 1 ? '' : 's'}` : 'Ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
   } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
 }
+// Enlace de competición: ...#comp=<base64url de JSON {nombre, fecha, hora, lugar, nota, ins: [[nombre, prueba, llamada, hora]]}>
+function importarComp() {
+  const m = location.hash.match(/^#comp=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const E = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    if (!E.nombre || !/^\d{4}-\d{2}-\d{2}$/.test(E.fecha)) throw 0;
+    let c = DB.comps.find(x => x.nombre === E.nombre && (x.fecha === E.fecha || x.id === E.id));
+    if (!c) { c = { id: uid(), nombre: E.nombre, fecha: E.fecha, hora: '', lugar: '', nota: '', inscritos: [], det: {} }; DB.comps.push(c); }
+    for (const k of ['fecha', 'hora', 'lugar', 'nota']) if (E[k]) c[k] = E[k];
+    c.inscritos ||= []; c.det ||= {}; const nadie = [];
+    for (const [nombre, prueba, llamada, hora] of E.ins || []) {
+      const a = buscarAlumno(String(nombre || '')); if (!a) { nadie.push(nombre); continue; }
+      if (!c.inscritos.includes(a.id)) c.inscritos.push(a.id);
+      const q = c.det[a.id] ||= {}; if (prueba) q.prueba = prueba; if (llamada) q.llamada = llamada; if (hora) q.hora = hora;
+    }
+    guardar(); TAB = 'inicio';
+    setTimeout(() => { toast('Competición guardada'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
+  } catch (e) { setTimeout(() => toast('El enlace de la competición no es válido'), 300); }
+}
 importarDesdeEnlace();
+importarComp();
 importarPies();
 quitarMarcas();
 importarMarcas();
