@@ -227,7 +227,7 @@ textarea.in{height:auto;min-height:92px;padding:10px 12px;resize:vertical}
 <div class="toast" id="toast"></div>
 
 <script>
-const APP_VERSION = '25';
+const APP_VERSION = '26';
 
 /* =====================================================================
    DATOS DEL CLUB (se cambian aquí)
@@ -482,7 +482,7 @@ async function nubeConectar(u) {
 
 /* ---------- Buzón: Claude deja aquí los datos y la app los mete sola ---------- */
 // Ruta buzon/<clave>/mensajes. Solo quien sabe la clave puede dejar mensajes; solo tu cuenta puede leerlos y borrarlos.
-const BUZON_TIPOS = { alumnos: () => importarDesdeEnlace(), marcas: () => importarMarcas(), quitar: () => quitarMarcas(), dia: () => importarDia(), entreno: () => importarEntreno(), pies: () => importarPies(), comp: () => importarComp(), neg: () => importarNegativos() };
+const BUZON_TIPOS = { alumnos: () => importarDesdeEnlace(), marcas: () => importarMarcas(), quitar: () => quitarMarcas(), dia: () => importarDia(), entreno: () => importarEntreno(), pies: () => importarPies(), comp: () => importarComp(), neg: () => importarNegativos(), quitarcomp: () => quitarDeComp() };
 const buzonHechos = new Set();
 function buzonEscuchar() {
   if (NUBE.unsubBuzon) { NUBE.unsubBuzon(); NUBE.unsubBuzon = null; }
@@ -1740,8 +1740,8 @@ const ACT = {
   pegarEnlace: async () => {
     let t = '';
     try { t = await navigator.clipboard.readText(); } catch (e) {}
-    if (!/#(alumnos|marcas|quitar|dia|entreno|pies|comp|neg)=/.test(t)) t = prompt('Pega aquí el enlace') || '';
-    const m = t.trim().match(/#((alumnos|marcas|quitar|dia|entreno|pies|comp|neg)=[A-Za-z0-9_-]+)/);
+    if (!/#(alumnos|marcas|quitar|dia|entreno|pies|comp|neg|quitarcomp)=/.test(t)) t = prompt('Pega aquí el enlace') || '';
+    const m = t.trim().match(/#((alumnos|marcas|quitar|dia|entreno|pies|comp|neg|quitarcomp)=[A-Za-z0-9_-]+)/);
     if (!m) return t && toast('Eso no es un enlace de la app');
     location.replace(location.pathname + '?i=' + Date.now() + '#' + m[1]);
   },
@@ -1980,8 +1980,28 @@ function importarNegativos() {
     setTimeout(() => { toast(n ? `${n} negativo${n === 1 ? '' : 's'} puesto${n === 1 ? '' : 's'}` : 'Esos negativos ya estaban'); if (nadie.length) setTimeout(() => alert('No encuentro a estos alumnos: ' + nadie.join(', ')), 500); }, 300);
   } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
 }
+// Quitar chicos de una competición: ...#quitarcomp=<base64url de JSON {nombre, fecha, quitar: [nombres]}>
+function quitarDeComp() {
+  const m = location.hash.match(/^#quitarcomp=([A-Za-z0-9_-]+)/);
+  if (!m) return;
+  history.replaceState(null, '', location.pathname + location.search);
+  try {
+    const b64 = m[1].replace(/-/g, '+').replace(/_/g, '/');
+    const E = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(b64 + '==='.slice((b64.length + 3) % 4)), c => c.charCodeAt(0))));
+    const c = DB.comps.find(x => x.nombre === E.nombre && x.fecha === E.fecha); if (!c) return;
+    const fuera = [];
+    for (const nombre of E.quitar || []) {
+      const a = buscarAlumno(String(nombre || '')); if (!a) continue;
+      if ((c.inscritos || []).includes(a.id)) { c.inscritos = c.inscritos.filter(x => x !== a.id); fuera.push(nombreCorto(a.id)); }
+      if (c.det) delete c.det[a.id];
+    }
+    guardar(); TAB = 'inicio';
+    setTimeout(() => toast(fuera.length ? 'Ya no va: ' + fuera.join(', ') : 'Ya no estaba en la competición'), 300);
+  } catch (e) { setTimeout(() => toast('El enlace no es válido'), 300); }
+}
 importarDesdeEnlace();
 importarComp();
+quitarDeComp();
 importarNegativos();
 importarPies();
 quitarMarcas();
